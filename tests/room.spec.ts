@@ -688,6 +688,73 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
   await studentContext.close()
 })
 
+test('resting at the end of a line straightens it', async ({ users, browser }) => {
+  test.setTimeout(90_000)
+  const [tutor] = await users(1)
+  const roomPath = await createRoom(tutor.page, 'Straight lines')
+  const studentContext = await browser.newContext()
+  const student = await studentContext.newPage()
+  await joinAsStudent(student, roomPath, 'Maya')
+
+  const page = tutor.page
+  const box = await boardBox(page)
+  const at = (x: number, y: number): [number, number] => [box.x + x, box.y + y]
+  const shapeOf = (target: Page, index: number) => inkPaths(target).nth(index).getAttribute('d')
+  // A stroke with only two points is drawn as "M x,y L x,y": one straight segment.
+  const STRAIGHT = /^M[-\d.]+,[-\d.]+ L[-\d.]+,[-\d.]+$/
+
+  // A wobbly line, then the pen rests: the stroke in progress turns straight.
+  await page.mouse.move(...at(300, 300))
+  await page.mouse.down()
+  await page.mouse.move(...at(380, 308), { steps: 4 })
+  await page.mouse.move(...at(460, 294), { steps: 4 })
+  await page.mouse.move(...at(540, 304), { steps: 4 })
+  const inProgress = page.locator('.board-world svg[data-tick] path')
+  expect(await inProgress.getAttribute('d')).not.toMatch(STRAIGHT)
+  await expect.poll(() => inProgress.getAttribute('d'), { timeout: 3000 }).toMatch(STRAIGHT)
+
+  // Still holding, the far end follows the pointer. Lifting keeps the line.
+  await page.mouse.move(...at(560, 380), { steps: 3 })
+  await page.mouse.up()
+  await expect(inkPaths(student)).toHaveCount(1, { timeout: 10_000 })
+  expect(await shapeOf(student, 0)).toMatch(STRAIGHT)
+  const line = (await inkPaths(page).first().boundingBox())!
+  // From where the stroke began to where the pen was lifted.
+  expect(Math.abs(line.x - (box.x + 300))).toBeLessThan(4)
+  expect(Math.abs(line.y - (box.y + 300))).toBeLessThan(4)
+  expect(Math.abs(line.x + line.width - (box.x + 560))).toBeLessThan(4)
+  expect(Math.abs(line.y + line.height - (box.y + 380))).toBeLessThan(4)
+
+  // A line lifted without resting stays as it was drawn.
+  await drawLine(page, ...at(300, 440), ...at(540, 440))
+  await expect(inkPaths(student)).toHaveCount(2, { timeout: 10_000 })
+  expect(await shapeOf(student, 1)).not.toMatch(STRAIGHT)
+
+  // A curve is not a line, however long the pen rests at the end of it.
+  await page.mouse.move(...at(300, 500))
+  await page.mouse.down()
+  await page.mouse.move(...at(380, 570), { steps: 5 })
+  await page.mouse.move(...at(460, 500), { steps: 5 })
+  await page.waitForTimeout(900)
+  await page.mouse.up()
+  await expect(inkPaths(student)).toHaveCount(3, { timeout: 10_000 })
+  expect(await shapeOf(student, 2)).not.toMatch(STRAIGHT)
+
+  // The highlighter straightens the same way.
+  await page.keyboard.press('5')
+  await page.mouse.move(...at(640, 300))
+  await page.mouse.down()
+  await page.mouse.move(...at(700, 305), { steps: 4 })
+  await page.mouse.move(...at(780, 298), { steps: 4 })
+  await page.waitForTimeout(900)
+  await page.mouse.up()
+  const highlight = student.locator('.board-world svg[style*="multiply"] path[stroke-linejoin="round"]')
+  await expect(highlight).toHaveCount(1, { timeout: 10_000 })
+  expect(await highlight.getAttribute('d')).toMatch(STRAIGHT)
+
+  await studentContext.close()
+})
+
 test('the board exports as a PNG and as a PDF, with everything on it', async ({ users, browser }) => {
   test.setTimeout(120_000)
   const [tutor] = await users(1)

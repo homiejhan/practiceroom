@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { segmentDistance, sweepTouchesStroke } from './hit'
+import { looksStraight, segmentDistance, sweepTouchesStroke } from './hit'
 import { penBind } from './penInput'
 import type { Shape } from './types'
 
@@ -98,5 +98,41 @@ describe('sweepTouchesStroke', () => {
 
   it('ignores a stroke with no points', () => {
     expect(sweepTouchesStroke(stroke(0, 0, []), { x: 0, y: 0 }, { x: 1, y: 1 }, 10)).toBe(false)
+  })
+})
+
+describe('looksStraight', () => {
+  it('accepts a line drawn by hand, wobble and all', () => {
+    expect(looksStraight([0, 0, 100, 0], 24)).toBe(true)
+    expect(looksStraight([0, 0, 40, 5, 80, -4, 120, 6, 160, 0, 200, 3], 24)).toBe(true)
+    // Any direction.
+    expect(looksStraight([10, 10, 60, 62, 110, 108, 160, 161], 24)).toBe(true)
+  })
+
+  it('refuses a curve that bows away from the direct route', () => {
+    // An arc 30 high over a span of 200: 15% of its length.
+    expect(looksStraight([0, 0, 50, 22, 100, 30, 150, 22, 200, 0], 24)).toBe(false)
+    // A "V".
+    expect(looksStraight([0, 0, 80, 70, 160, 0], 24)).toBe(false)
+  })
+
+  it('refuses a scribble that stays near the route but wanders along it', () => {
+    const zigzag: number[] = []
+    for (let x = 0; x <= 200; x += 10) zigzag.push(x, x % 20 === 0 ? 10 : -10)
+    expect(looksStraight(zigzag, 24)).toBe(false)
+    // Out and most of the way back: the ends are close, the path is long.
+    expect(looksStraight([0, 0, 150, 0, 40, 2], 24)).toBe(false)
+  })
+
+  it('refuses a loop, a dot and a tick', () => {
+    expect(looksStraight([0, 0, 50, 50, 100, 0, 50, -50, 2, 1], 24)).toBe(false)
+    expect(looksStraight([5, 5], 24)).toBe(false)
+    expect(looksStraight([0, 0, 10, 2], 24)).toBe(false)
+  })
+
+  it('measures the minimum length in the units it is given', () => {
+    // Zoomed in to 400%, 24 screen pixels are 6 board units.
+    expect(looksStraight([0, 0, 10, 0], 24 / 4)).toBe(true)
+    expect(looksStraight([0, 0, 10, 0], 24)).toBe(false)
   })
 })

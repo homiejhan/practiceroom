@@ -65,3 +65,29 @@ export function sweepTouchesStroke(shape: Shape, from: Point, to: Point, radius:
   }
   return false
 }
+
+/** How far a line may stray from the direct route, as a share of its length. */
+const STRAIGHT_DRIFT = 0.12
+/** How much longer than the direct route the drawn path may be. */
+const STRAIGHT_DETOUR = 1.3
+
+/**
+ * Whether a freehand stroke (flat [x0, y0, x1, y1, ...]) reads as an attempt
+ * at a straight line: long enough to be meant, never far from the direct
+ * route between its ends, and not much longer than that route. A wobbly line
+ * passes; a curve, a letter or a loop does not.
+ */
+export function looksStraight(points: number[], minLength: number): boolean {
+  if (points.length < 4) return false
+  const start = { x: points[0], y: points[1] }
+  const end = { x: points[points.length - 2], y: points[points.length - 1] }
+  const direct = Math.hypot(end.x - start.x, end.y - start.y)
+  if (direct < minLength) return false
+  let travelled = 0
+  let widest = 0
+  for (let i = 2; i + 1 < points.length; i += 2) {
+    travelled += Math.hypot(points[i] - points[i - 2], points[i + 1] - points[i - 1])
+    widest = Math.max(widest, pointToSegment({ x: points[i], y: points[i + 1] }, start, end))
+  }
+  return widest <= direct * STRAIGHT_DRIFT && travelled <= direct * STRAIGHT_DETOUR
+}

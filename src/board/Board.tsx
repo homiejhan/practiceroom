@@ -62,7 +62,7 @@ import {
   saveBlob,
   type ExportFormat,
 } from './exportBoard'
-import { sweepTouchesStroke, type Point } from './hit'
+import { looksStraight, sweepTouchesStroke, type Point } from './hit'
 import { imageFiles } from './imageUpload'
 import { MathEditor, type MathCommit } from './MathEditor'
 import { renderLatex } from './math'
@@ -147,7 +147,12 @@ interface EditorState {
 
 type Gesture =
   | { kind: 'pan'; startX: number; startY: number; view: View }
-  | { kind: 'draw' }
+  /**
+   * Pen or highlighter. Holding still at the end of a line turns the stroke
+   * `straight`: from then on it is a ruled line from where it began to
+   * wherever the pointer is.
+   */
+  | { kind: 'draw'; straight: boolean }
   | { kind: 'move'; startX: number; startY: number; ids: string[]; moved: boolean }
   | { kind: 'marquee'; startX: number; startY: number }
   | { kind: 'region'; startX: number; startY: number }
@@ -175,6 +180,13 @@ const TAP_REACH = 9
 const TOUCH_ERASE_SLOP = 8
 /** A pen that has sent nothing for this long has left the board; stop ignoring fingers. */
 const PEN_IDLE_MS = 1500
+/** How long the pen must rest at the end of a line before the line is straightened. */
+const HOLD_MS = 550
+/** How far (screen pixels) a resting pen or mouse may drift and still count as resting; a finger drifts more. */
+const HOLD_DRIFT = 5
+const HOLD_DRIFT_TOUCH = 9
+/** A line shorter than this (screen pixels) is not straightened: it is a dot or a tick. */
+const STRAIGHT_MIN_LENGTH = 24
 /** A new picture is shown at most this wide, in board units. */
 const IMAGE_START_WIDTH = 520
 const IMAGE_MIN_WIDTH = 48
@@ -433,6 +445,11 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   const itemsLayer = useRef<HTMLDivElement>(null)
   const draft = useRef<number[]>([])
   const draftFrame = useRef(0)
+  // Hold-to-straighten: the timer that fires when the pen has rested, where it
+  // was resting (screen pixels), and where the pen is now (board units).
+  const holdTimer = useRef(0)
+  const holdAt = useRef<Point>({ x: 0, y: 0 })
+  const drawEnd = useRef<Point>({ x: 0, y: 0 })
   const cursorFrame = useRef(0)
   const cursorPoint = useRef<{ x: number; y: number } | null>(null)
   const lastTap = useRef<{ id: string | null; at: number }>({ id: null, at: 0 })
@@ -863,6 +880,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     activePointer.current = null
     if (!active) return
     if (active.kind === 'draw') {
+      window.clearTimeout(holdTimer.current)
       draft.current = []
       setDraftTick((tick) => tick + 1)
     } else if (active.kind === 'move') setDrag(null)
@@ -870,6 +888,27 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     else if (active.kind === 'region') setRegion(null)
     else if (active.kind === 'erase') moveEraserRing(null)
     else if (active.kind === 'resize') setResizing(null)
+  }
+
+  /**
+   * Start (or restart) the wait for the pen to rest. If it is still resting
+   * here when the wait ends, and what has been drawn looks like a line, the
+   * stroke becomes a straight line from its start to the pen, as in OneNote.
+   */
+  const armHold = (clientX: number, clientY: number) => {
+    window.clearTimeout(holdTimer.current)
+    holdAt.current = { x: clientX, y: clientY }
+    const stroke = gesture.current
+    holdTimer.current = window.setTimeout(() => {
+      // Only if this same stroke is still being drawn freehand.
+      if (gesture.current !== stroke || stroke?.kind !== 'draw' || stroke.straight) return
+      const end = drawEnd.current
+      const drawn = [...draft.current, end.x, end.y]
+      if (!looksStraight(drawn, STRAIGHT_MIN_LENGTH / viewRef.current.zoom)) return
+      stroke.straight = true
+      draft.current = [drawn[0], drawn[1], end.x, end.y]
+      setDraftTick((tick) => tick + 1)
+    }, HOLD_MS)
   }
 
   /** A second finger has landed: whatever the first was doing becomes a pinch. */
@@ -995,8 +1034,10 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     if (active === 'pen' || active === 'highlighter') {
       // A selection made with the pen's side button should not linger under new ink.
       if (selection.size) setSelection(new Set())
-      gesture.current = { kind: 'draw' }
+      gesture.current = { kind: 'draw', straight: false }
       draft.current = [world.x, world.y]
+      drawEnd.current = world
+      armHold(event.clientX, event.clientY)
       setDraftTick((tick) => tick + 1)
       return
     }
@@ -1099,13 +1140,23 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         break
       }
       case 'draw': {
-        const minStep = 1.2 / viewRef.current.zoom
-        for (const sample of samplesOf(event)) {
-          const point = toWorld(sample.clientX, sample.clientY)
-          const points = draft.current
-          const dx = point.x - points[points.length - 2]
-          const dy = point.y - points[points.length - 1]
-          if (dx * dx + dy * dy >= minStep * minStep) points.push(point.x, point.y)
+        drawEnd.current = world
+        if (active.straight) {
+          // Already straightened: the far end follows the pointer.
+          draft.current = [draft.current[0], draft.current[1], world.x, world.y]
+        } else {
+          const minStep = 1.2 / viewRef.current.zoom
+          for (const sample of samplesOf(event)) {
+            const point = toWorld(sample.clientX, sample.clientY)
+            const points = draft.current
+            const dx = point.x - points[points.length - 2]
+            const dy = point.y - points[points.length - 1]
+            if (dx * dx + dy * dy >= minStep * minStep) points.push(point.x, point.y)
+          }
+          // Moving on restarts the wait; trembling in place does not.
+          const drift = event.pointerType === 'touch' ? HOLD_DRIFT_TOUCH : HOLD_DRIFT
+          const moved = Math.hypot(event.clientX - holdAt.current.x, event.clientY - holdAt.current.y)
+          if (moved > drift) armHold(event.clientX, event.clientY)
         }
         if (!draftFrame.current) {
           draftFrame.current = requestAnimationFrame(() => {
@@ -1175,6 +1226,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         break
       }
       case 'draw':
+        window.clearTimeout(holdTimer.current)
+        if (active.straight) draft.current = [draft.current[0], draft.current[1], world.x, world.y]
         if (draft.current.length === 2) draft.current.push(world.x + 0.01, world.y)
         finishStroke(tool === 'highlighter')
         break
@@ -1385,6 +1438,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     () => () => {
       cancelAnimationFrame(draftFrame.current)
       cancelAnimationFrame(cursorFrame.current)
+      window.clearTimeout(holdTimer.current)
     },
     [],
   )

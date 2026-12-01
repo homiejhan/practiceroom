@@ -16,6 +16,9 @@ explanation to the room chat.
   highlighter (six neon colors) and eraser. The pen, highlighter and eraser each have an adjustable
   width, remembered on your device. Plus undo/redo and zoom, including a two-finger pinch on a
   tablet.
+- **Straight lines**: draw a line and rest at the end of it, and it straightens, as in OneNote.
+  Keep holding to move the far end. Only a stroke that already looks like a line is straightened,
+  so pausing mid-letter does nothing.
 - **Pictures** (tutor only): put a screenshot or a photo of a homework problem on the board by
   picking a file, pasting it, or dropping it in. It sits under the ink, so both people can write
   on it, and it is part of what Claude sees when the tutor checks a region.
@@ -176,7 +179,8 @@ test sends the Pointer Events a stylus would (eraser end, side button) and check
 selecting and moving on both screens. A third covers the eraser tool, the width sliders, and
 two-finger zoom, the last with real touch input through the browser as well as scripted events. A
 fourth uploads and pastes a picture, checks that a student with no account sees it, resizes it,
-writes on it, and confirms the grading capture contains it. A fifth fills a board with a picture, a question card, ink, highlighter and typed math, exports it
+writes on it, and confirms the grading capture contains it. Another draws a wobbly line, rests, and checks that it straightens for both people while a curve
+and a quick line do not. A fifth fills a board with a picture, a question card, ink, highlighter and typed math, exports it
 as a PNG and as a PDF, and checks each downloaded file for all of it. A sixth posts a graph, a
 figure and a table as a chat message and checks that both screens draw them. The opt-in tests create a question both ways,
 grade a boxed wrong answer, use the tutor's private chat, make a worksheet PDF and open it without
