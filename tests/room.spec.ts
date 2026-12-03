@@ -152,6 +152,17 @@ test('a student joins by name and the board, cursors and chat sync both ways', a
   await expect(tutor.page.getByText('I got x = 1/2')).toBeVisible()
   await expect(tutor.page.getByText('Maya', { exact: true })).toBeVisible()
 
+  // The chat closes from the panel itself as well as from the header, and
+  // either way a message that arrives while it is closed is counted.
+  await tutor.page.getByRole('button', { name: 'Close chat' }).click()
+  await expect(tutor.page.getByRole('complementary', { name: 'Room chat' })).toBeHidden()
+  await expect(tutor.page.getByTestId('chat-toggle')).toHaveAttribute('aria-pressed', 'false')
+  await student.getByLabel('Message the room').fill('Is that right?')
+  await student.getByLabel('Message the room').press('Enter')
+  await expect(tutor.page.getByTestId('chat-toggle')).toContainText('1', { timeout: 10_000 })
+  await tutor.page.getByTestId('chat-toggle').click()
+  await expect(tutor.page.getByText('Is that right?')).toBeVisible()
+
   await shot(tutor.page, 'tutor-board')
   await shot(student, 'student-board')
 

@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { RecordScope, useQuery } from 'deepspace'
-import { SendHorizontal, Sparkles } from 'lucide-react'
+import { SendHorizontal, Sparkles, X } from 'lucide-react'
 import { Markdown } from '@/components/Markdown'
 import { roomRequest } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -30,6 +30,8 @@ interface RoomChatProps {
   onCount?: (count: number) => void
   /** Fires when Claude posts a new grading result, so the page can open the chat. */
   onGrade?: () => void
+  /** Hide the panel. When given, the panel shows its own close button. */
+  onClose?: () => void
 }
 
 export function RoomChat(props: RoomChatProps) {
@@ -42,7 +44,7 @@ export function RoomChat(props: RoomChatProps) {
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
-function ChatThread({ roomId, myUserId, ownerId, onCount, onGrade }: RoomChatProps) {
+function ChatThread({ roomId, myUserId, ownerId, onCount, onGrade, onClose }: RoomChatProps) {
   const { records, status } = useQuery<RoomMessage>('room_messages', {
     orderBy: 'createdAt',
     orderDir: 'asc',
@@ -97,6 +99,20 @@ function ChatThread({ roomId, myUserId, ownerId, onCount, onGrade }: RoomChatPro
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <header className="flex h-11 shrink-0 items-center border-b border-border pl-3 pr-1">
+        <h2 className="text-sm font-semibold">Room chat</h2>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close chat"
+            title="Hide the chat"
+            className="ml-auto grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        )}
+      </header>
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3" aria-live="polite">
         {status === 'loading' && <p className="text-sm text-muted-foreground">Loading chat</p>}
         {status === 'error' && (

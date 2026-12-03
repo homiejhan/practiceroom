@@ -230,6 +230,7 @@ function RoomView({ info, me }: { info: RoomInfo; me: Me }) {
 
   const unread = chatOpen || messageCount === null ? 0 : Math.max(0, messageCount - seenCount)
   const openChat = useCallback(() => setChatOpen(true), [])
+  const closeChat = useCallback(() => setChatOpen(false), [])
 
   const onCheck = useCallback(
     async (capture: RegionCapture): Promise<boolean> => {
@@ -463,6 +464,7 @@ function RoomView({ info, me }: { info: RoomInfo; me: Me }) {
             ownerId={ownerId}
             onCount={onCount}
             onGrade={openChat}
+            onClose={closeChat}
           />
         </aside>
       </div>
