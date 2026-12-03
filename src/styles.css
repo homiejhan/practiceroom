@@ -448,6 +448,13 @@
 .board-zoom button:hover { background: #ebe9e2; }
 .board-zoom-value { padding: 0 6px; font-variant-numeric: tabular-nums; }
 
+/* Shown once a pen has been used on this device: what a finger does. It sits
+   above the zoom control, clear of the hints along the bottom. */
+.board-touch { position: absolute; left: 12px; bottom: 52px; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #ffffff; border: 1px solid #d9d6cc; border-radius: 8px; box-shadow: 0 2px 8px rgba(27, 28, 31, 0.08); color: #3a3c42; font-size: 12px; z-index: 7; }
+.board-touch:hover { background: #ebe9e2; }
+.board-touch[aria-pressed="true"] { border-color: var(--color-primary); color: var(--color-primary); }
+.board-touch:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
 .board-status { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 5px 12px; background: #1b1c1f; color: #f5f4ef; font-size: 12px; border-radius: 6px; z-index: 7; }
 
 @media (prefers-reduced-motion: reduce) {

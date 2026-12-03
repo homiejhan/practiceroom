@@ -16,6 +16,9 @@ explanation to the room chat.
   highlighter (six neon colors) and eraser. The pen, highlighter and eraser each have an adjustable
   width, remembered on your device. Plus undo/redo and zoom, including a two-finger pinch on a
   tablet.
+- **Pen and finger together**: once a pen has been used on a device (an Apple Pencil on an iPad, a
+  Surface pen), a finger there moves the board under the pen, highlighter and eraser, so a
+  resting hand leaves no marks. Two fingers still zoom, and a switch lets fingers draw again.
 - **Straight lines**: draw a line and rest at the end of it, and it straightens, as in OneNote.
   Keep holding to move the far end. Only a stroke that already looks like a line is straightened,
   so pausing mid-letter does nothing.
@@ -179,7 +182,9 @@ test sends the Pointer Events a stylus would (eraser end, side button) and check
 selecting and moving on both screens. A third covers the eraser tool, the width sliders, and
 two-finger zoom, the last with real touch input through the browser as well as scripted events. A
 fourth uploads and pastes a picture, checks that a student with no account sees it, resizes it,
-writes on it, and confirms the grading capture contains it. Another draws a wobbly line, rests, and checks that it straightens for both people while a curve
+writes on it, and confirms the grading capture contains it. Another uses real touch and pen input to check that a finger draws until a pen is used, then
+moves the board, and that the switch and the reload both keep the choice. Another draws a wobbly
+line, rests, and checks that it straightens for both people while a curve
 and a quick line do not. A fifth fills a board with a picture, a question card, ink, highlighter and typed math, exports it
 as a PNG and as a PDF, and checks each downloaded file for all of it. A sixth posts a graph, a
 figure and a table as a chat message and checks that both screens draw them. The opt-in tests create a question both ways,
@@ -205,8 +210,10 @@ and a table-and-graph question to confirm it writes blocks the app can draw.
   cannot be selected, and a very large board is scaled down to stay inside the browser's limit on
   image size. Ink and pictures are drawn directly; typed math and question cards go through an
   HTML-to-image step, which is the part most likely to differ between browsers.
-- **Touch is one finger to draw, two to zoom and pan.** There is no setting to make one finger
-  pan while a stylus draws.
+- **A finger draws until a pen is used.** There is no way to tell a palm from a finger, so before
+  the first pen stroke on a device a resting hand can still leave a mark. After it, a finger moves
+  the board, and only once it has travelled a little, so a hand resting between strokes does not
+  nudge it.
 - **Pen controls are the ones a browser can see.** The eraser end and the side button arrive as
   Pointer Events (`src/board/penInput.ts`). A Surface pen's top-button click and an Apple Pencil's
   double-tap go to the operating system, not to web pages. The eraser removes whole strokes, and

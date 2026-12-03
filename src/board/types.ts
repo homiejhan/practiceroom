@@ -59,6 +59,30 @@ export function readWidths(saved: unknown): ToolWidths {
   return { pen: pick('pen'), highlighter: pick('highlighter'), eraser: pick('eraser') }
 }
 
+/**
+ * What a finger does on a device that also has a pen. Until a pen is used,
+ * a finger draws like any other pointer. Once one has been (`penSeen`), a
+ * finger moves the board under the drawing tools, so a resting hand leaves no
+ * marks, unless the person has said they want fingers to draw.
+ */
+export interface TouchMode {
+  penSeen: boolean
+  fingerDraws: boolean
+}
+
+/** A saved touch mode, if it is a valid one; otherwise the starting mode. */
+export function readTouchMode(saved: unknown): TouchMode {
+  const from = saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : {}
+  const penSeen = from.penSeen === true
+  return { penSeen, fingerDraws: penSeen ? from.fingerDraws === true : true }
+}
+
+/** Whether a finger moves the board instead of using this tool. */
+export function fingerMovesBoard(mode: TouchMode, tool: Tool): boolean {
+  if (!mode.penSeen || mode.fingerDraws) return false
+  return tool === 'pen' || tool === 'highlighter' || tool === 'eraser'
+}
+
 export const HIGHLIGHTER_OPACITY = 0.38
 
 export const QUESTION_CARD_WIDTH = 380

@@ -44,6 +44,7 @@ import {
   LoaderCircle,
   Minus,
   MousePointer2,
+  Pointer,
   Pen,
   Plus,
   Redo2,
@@ -76,9 +77,11 @@ import {
   QUESTION_CARD_WIDTH,
   WIDTHS,
   boardImageSrc,
+  fingerMovesBoard,
   mathProps,
   pinchView,
   questionProps,
+  readTouchMode,
   readWidths,
   rectContains,
   rectFromPoints,
@@ -90,6 +93,7 @@ import {
   type Shape,
   type Tool,
   type ToolWidths,
+  type TouchMode,
   type View,
   type WidthTool,
 } from './types'
@@ -146,7 +150,12 @@ interface EditorState {
 }
 
 type Gesture =
-  | { kind: 'pan'; startX: number; startY: number; view: View }
+  /**
+   * Moving the board. `slop` is how far (screen pixels) the pointer must
+   * travel before anything moves: set for a finger on a pen device, so a
+   * hand resting between strokes does not nudge the board.
+   */
+  | { kind: 'pan'; startX: number; startY: number; view: View; slop: number }
   /**
    * Pen or highlighter. Holding still at the end of a line turns the stroke
    * `straight`: from then on it is a ruled line from where it began to
@@ -174,6 +183,12 @@ const DOUBLE_CLICK_MS = 350
 const QUESTION_GAP = 280
 /** Where each person's chosen tool widths are kept between visits, on their own device. */
 const WIDTHS_KEY = 'practiceroom:widths'
+/** Whether a pen has been used on this device, and what a finger does if so. */
+const TOUCH_KEY = 'practiceroom:touch'
+/** How far a finger travels (screen pixels) before it starts moving the board on a pen device. */
+const FINGER_PAN_SLOP = 10
+/** How long the note about fingers moving the board stays up after a pen is first used. */
+const PEN_NOTICE_MS = 7000
 /** How close (in screen pixels) a pen-button tap must be to ink to select it. */
 const TAP_REACH = 9
 /** How far a finger moves (screen pixels) before the eraser starts erasing. */
@@ -419,6 +434,36 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     (which: WidthTool, value: number) => setWidths((prev) => ({ ...prev, [which]: value })),
     [],
   )
+
+  // Pen and finger on the same device (an iPad with a Pencil, a Surface): once
+  // a pen has been used here, a finger moves the board under the drawing
+  // tools. Remembered on the device, like the widths.
+  const [touchMode, setTouchMode] = useState<TouchMode>(() => {
+    try {
+      return readTouchMode(JSON.parse(localStorage.getItem(TOUCH_KEY) ?? 'null'))
+    } catch {
+      return readTouchMode(null)
+    }
+  })
+  const [penNotice, setPenNotice] = useState(false)
+  useEffect(() => {
+    try {
+      localStorage.setItem(TOUCH_KEY, JSON.stringify(touchMode))
+    } catch {
+      // Blocked storage: the mode lasts for this visit.
+    }
+  }, [touchMode])
+  useEffect(() => {
+    if (!penNotice) return
+    const timer = window.setTimeout(() => setPenNotice(false), PEN_NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [penNotice])
+  /** A pen has touched or hovered over the board. The first time, fingers stop drawing. */
+  const noticePen = (pointerType: string) => {
+    if (pointerType !== 'pen' || touchMode.penSeen) return
+    setTouchMode({ penSeen: true, fingerDraws: false })
+    setPenNotice(true)
+  }
   const [highlightColor, setHighlightColor] = useState(HIGHLIGHTER_COLORS[2].value)
 
   const [pending, setPending] = useState<Shape[]>([])
@@ -929,6 +974,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     lastPointerType.current = event.pointerType
+    noticePen(event.pointerType)
     const bind = penBind(event)
     if (event.button === 2 && !bind) return
     if ((event.target as Element).closest('[data-board-ui]')) return
@@ -980,7 +1026,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       return
     }
 
-    const panning = !bind && (event.button === 1 || tool === 'pan' || spaceHeld)
+    // On a device where a pen is in use, a finger moves the board instead of drawing.
+    const fingerPans = event.pointerType === 'touch' && fingerMovesBoard(touchMode, tool)
+    const panning = !bind && (event.button === 1 || tool === 'pan' || spaceHeld || fingerPans)
 
     // The eraser tool, or a pen's eraser end under any tool.
     if (bind === 'erase' || (tool === 'eraser' && !bind && !panning)) {
@@ -1016,6 +1064,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         startX: event.clientX,
         startY: event.clientY,
         view: viewRef.current,
+        slop: fingerPans ? FINGER_PAN_SLOP : 0,
       }
       return
     }
@@ -1080,6 +1129,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     if (touches.current.has(event.pointerId)) {
       touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     }
+    noticePen(event.pointerType)
     const active = gesture.current
 
     if (active?.kind === 'pinch') {
@@ -1108,6 +1158,15 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
 
     switch (active.kind) {
       case 'pan': {
+        if (active.slop) {
+          const moved = Math.hypot(event.clientX - active.startX, event.clientY - active.startY)
+          if (moved < active.slop) break
+          // Start moving from here, so the board does not jump by the slop.
+          active.slop = 0
+          active.startX = event.clientX
+          active.startY = event.clientY
+          break
+        }
         const { view: start } = active
         setView({
           zoom: start.zoom,
@@ -1782,6 +1841,29 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         <div className="board-hint" data-board-ui>
           {selection.size} selected. Drag to move, {resizable ? 'drag the corner to resize, ' : ''}Delete to remove.
         </div>
+      )}
+
+      {penNotice && (
+        <div className="board-hint" data-board-ui role="status">
+          Pen in use: a finger now moves the board. Two fingers zoom. Change this at the bottom left.
+        </div>
+      )}
+
+      {touchMode.penSeen && (
+        <button
+          type="button"
+          className="board-touch"
+          data-board-ui
+          aria-pressed={touchMode.fingerDraws}
+          title="What a finger does while you use a pen"
+          onClick={() => {
+            setPenNotice(false)
+            setTouchMode((mode) => ({ ...mode, fingerDraws: !mode.fingerDraws }))
+          }}
+        >
+          <Pointer className="size-4" aria-hidden="true" />
+          {touchMode.fingerDraws ? 'Finger draws' : 'Finger moves the board'}
+        </button>
       )}
 
       <div className="board-zoom" data-board-ui>

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { WIDTHS, boardImageSrc, pinchView, readWidths, rectContains, type Shape, type View } from './types'
+import {
+  WIDTHS,
+  boardImageSrc,
+  fingerMovesBoard,
+  pinchView,
+  readTouchMode,
+  readWidths,
+  rectContains,
+  type Shape,
+  type View,
+} from './types'
 
 const image = (src: unknown): Shape =>
   ({ id: 'picture', type: 'image', x: 0, y: 0, width: 100, height: 80, props: { src } }) as unknown as Shape
@@ -99,5 +109,39 @@ describe('rectContains', () => {
     expect(rectContains(outer, { x: 0, y: 0, w: 100, h: 100 })).toBe(true)
     expect(rectContains(outer, { x: 60, y: 10, w: 50, h: 50 })).toBe(false)
     expect(rectContains(outer, { x: -1, y: 10, w: 50, h: 50 })).toBe(false)
+  })
+})
+
+describe('finger and pen on one device', () => {
+  it('lets a finger draw until a pen has been used', () => {
+    const fresh = readTouchMode(null)
+    expect(fresh).toEqual({ penSeen: false, fingerDraws: true })
+    for (const tool of ['pen', 'highlighter', 'eraser', 'select', 'type'] as const) {
+      expect(fingerMovesBoard(fresh, tool)).toBe(false)
+    }
+  })
+
+  it('moves the board with a finger once a pen is in use, but only under the inking tools', () => {
+    const withPen = { penSeen: true, fingerDraws: false }
+    expect(fingerMovesBoard(withPen, 'pen')).toBe(true)
+    expect(fingerMovesBoard(withPen, 'highlighter')).toBe(true)
+    expect(fingerMovesBoard(withPen, 'eraser')).toBe(true)
+    // A finger can still select, place typed math and box a region.
+    expect(fingerMovesBoard(withPen, 'select')).toBe(false)
+    expect(fingerMovesBoard(withPen, 'type')).toBe(false)
+    expect(fingerMovesBoard(withPen, 'region')).toBe(false)
+  })
+
+  it('lets fingers draw again when the person asks for that', () => {
+    expect(fingerMovesBoard({ penSeen: true, fingerDraws: true }, 'pen')).toBe(false)
+  })
+
+  it('reads back what was saved, and nothing it does not recognise', () => {
+    expect(readTouchMode({ penSeen: true, fingerDraws: false })).toEqual({ penSeen: true, fingerDraws: false })
+    expect(readTouchMode({ penSeen: true, fingerDraws: true })).toEqual({ penSeen: true, fingerDraws: true })
+    // No pen yet means fingers draw, whatever else was stored.
+    expect(readTouchMode({ penSeen: false, fingerDraws: false })).toEqual({ penSeen: false, fingerDraws: true })
+    expect(readTouchMode({ penSeen: 'yes' })).toEqual({ penSeen: false, fingerDraws: true })
+    expect(readTouchMode('nonsense')).toEqual({ penSeen: false, fingerDraws: true })
   })
 })

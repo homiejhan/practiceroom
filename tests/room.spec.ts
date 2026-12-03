@@ -688,6 +688,120 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
   await studentContext.close()
 })
 
+/**
+ * A stroke from a stylus, through the browser's own input pipeline: real
+ * pointer events whose type is "pen", as an Apple Pencil or a Surface pen sends.
+ */
+async function realPen(page: Page, points: Array<[number, number]>): Promise<void> {
+  const cdp = await page.context().newCDPSession(page)
+  const send = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', [x, y]: [number, number]) =>
+    cdp.send('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      button: 'left',
+      buttons: type === 'mouseReleased' ? 0 : 1,
+      clickCount: type === 'mouseMoved' ? 0 : 1,
+      pointerType: 'pen',
+    })
+  await send('mousePressed', points[0])
+  for (const point of points.slice(1)) {
+    await send('mouseMoved', point)
+    await page.waitForTimeout(16)
+  }
+  await send('mouseReleased', points[points.length - 1])
+  await cdp.detach()
+}
+
+test('once a pen is used, a finger moves the board instead of drawing', async ({ users, browser }) => {
+  test.setTimeout(120_000)
+  const [tutor] = await users(1)
+  const roomPath = await createRoom(tutor.page, 'Pen and finger')
+  const studentContext = await browser.newContext()
+  const student = await studentContext.newPage()
+  await joinAsStudent(student, roomPath, 'Maya')
+
+  const page = tutor.page
+  const box = await boardBox(page)
+  const at = (x: number, y: number): [number, number] => [box.x + x, box.y + y]
+  /** One real finger, dragged through these points and lifted. */
+  const finger = (...points: Array<[number, number]>) =>
+    realTouches(page, [...points.map((point) => [point]), []])
+  const touchSwitch = page.locator('.board-touch')
+
+  // Before any pen, a finger draws like any other pointer, and there is no switch.
+  await finger(at(420, 200), at(480, 206), at(540, 198), at(600, 204))
+  await expect(inkPaths(student)).toHaveCount(1, { timeout: 10_000 })
+  await expect(touchSwitch).toHaveCount(0)
+
+  // A pen draws. From then on the board says fingers move it.
+  await realPen(page, [at(420, 300), at(500, 308), at(600, 300)])
+  await expect(inkPaths(student)).toHaveCount(2, { timeout: 10_000 })
+  await expect(touchSwitch).toHaveText('Finger moves the board')
+  await expect(page.getByText('Pen in use: a finger now moves the board.', { exact: false })).toBeVisible()
+  await shot(page, 'pen-finger-mode')
+
+  // The same finger drag now moves the board and leaves no ink. The board
+  // starts moving once the finger has travelled a little, so a resting hand
+  // does not nudge it: here from the second point on.
+  const before = (await inkPaths(page).first().boundingBox())!
+  await finger(at(700, 400), at(720, 415), at(750, 440), at(780, 460))
+  await expect.poll(async () => Math.round((await inkPaths(page).first().boundingBox())!.x - before.x)).toBe(60)
+  expect(Math.round((await inkPaths(page).first().boundingBox())!.y - before.y)).toBe(45)
+  await expect(inkPaths(page)).toHaveCount(2)
+
+  // A hand that only trembles in place moves nothing.
+  const rested = (await inkPaths(page).first().boundingBox())!
+  await finger(at(700, 400), at(703, 402), at(699, 404), at(702, 401))
+  expect(Math.round((await inkPaths(page).first().boundingBox())!.x)).toBe(Math.round(rested.x))
+  await expect(inkPaths(page)).toHaveCount(2)
+
+  // Two fingers still zoom.
+  const spot = at(640, 420)
+  const spread = (gap: number): Array<[number, number]> => [
+    [spot[0] - gap, spot[1]],
+    [spot[0] + gap, spot[1]],
+  ]
+  await realTouches(page, [[[spot[0] - 40, spot[1]]], spread(40), spread(60), spread(80), []])
+  await expect(page.locator('.board-zoom-value')).toHaveText('200%')
+  await page.locator('.board-zoom-value').click()
+  await expect(page.locator('.board-zoom-value')).toHaveText('100%')
+
+  // Only the drawing tools change: under Select, a finger still selects.
+  await page.keyboard.press('2')
+  const stroke = (await inkPaths(page).nth(1).boundingBox())!
+  await finger([stroke.x + stroke.width / 2, stroke.y + stroke.height / 2])
+  await expect(page.getByText('1 selected')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // The switch lets fingers draw again.
+  await page.keyboard.press('4')
+  await touchSwitch.click()
+  await expect(touchSwitch).toHaveText('Finger draws')
+  await finger(at(420, 500), at(480, 506), at(540, 498), at(600, 504))
+  await expect(inkPaths(student)).toHaveCount(3, { timeout: 10_000 })
+
+  // The choice is remembered on the device: after a reload, with no pen used
+  // this visit, a finger still moves the board.
+  await touchSwitch.click()
+  await expect(touchSwitch).toHaveText('Finger moves the board')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('practiceroom:touch') ?? '{}'))).toEqual({
+    penSeen: true,
+    fingerDraws: false,
+  })
+  await page.reload()
+  await expect(page.getByTestId('board')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('Connecting to the board')).toBeHidden({ timeout: 20_000 })
+  await expect(inkPaths(page)).toHaveCount(3, { timeout: 10_000 })
+  await expect(touchSwitch).toHaveText('Finger moves the board')
+  await finger(at(420, 560), at(480, 566), at(540, 558), at(600, 564))
+  await page.waitForTimeout(500)
+  await expect(inkPaths(page)).toHaveCount(3)
+  await expect(inkPaths(student)).toHaveCount(3)
+
+  await studentContext.close()
+})
+
 test('resting at the end of a line straightens it', async ({ users, browser }) => {
   test.setTimeout(90_000)
   const [tutor] = await users(1)
