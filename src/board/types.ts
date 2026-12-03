@@ -185,6 +185,44 @@ export function pinchView(
   return { zoom, x: anchorX - mid.x / zoom, y: anchorY - mid.y / zoom }
 }
 
+/**
+ * Where new pictures go on the board, given their pixel sizes.
+ *
+ * One picture is centred in what the tutor is looking at (or on the point it
+ * was dropped), small enough to see whole. Several, which is a PDF, are
+ * stacked top to bottom like its pages, each at a readable width: they are
+ * meant to be scrolled, so the height of the view does not limit them.
+ */
+export function placePictures(
+  pictures: Array<{ width: number; height: number }>,
+  view: Rect,
+  at: { x: number; y: number } | undefined,
+  maxWidth: number,
+  gap: number,
+): Rect[] {
+  const single = pictures.length === 1
+  const centerX = at?.x ?? view.x + view.w / 2
+  const sizes = pictures.map((picture) => {
+    const fit = Math.min(
+      1,
+      maxWidth / picture.width,
+      (view.w * 0.7) / picture.width,
+      single ? (view.h * 0.7) / picture.height : Infinity,
+    )
+    return { w: picture.width * fit, h: picture.height * fit }
+  })
+  if (single) {
+    const centerY = at?.y ?? view.y + view.h / 2
+    return [{ x: centerX - sizes[0].w / 2, y: centerY - sizes[0].h / 2, ...sizes[0] }]
+  }
+  let y = at?.y ?? view.y + view.h * 0.08
+  return sizes.map((size) => {
+    const rect = { x: centerX - size.w / 2, y, ...size }
+    y += size.h + gap
+    return rect
+  })
+}
+
 /** Normalize a rectangle dragged in any direction. */
 export function rectFromPoints(ax: number, ay: number, bx: number, by: number): Rect {
   return { x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) }

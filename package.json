@@ -40,6 +40,7 @@
     "katex": "^0.19.1",
     "lucide-react": "^0.460.0",
     "mathlive": "^0.111.4",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^9.0.0",

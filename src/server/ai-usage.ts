@@ -21,8 +21,11 @@ export const DAILY_AI_LIMIT = 80
 /** Recap emails each signed-in user may send per UTC day. */
 export const DAILY_EMAIL_LIMIT = 10
 
-/** Pictures each tutor may put on their boards per UTC day. They are stored in the owner's files. */
-export const DAILY_IMAGE_LIMIT = 60
+/**
+ * Pictures each tutor may put on their boards per UTC day. They are stored in
+ * the owner's files. Each page of a PDF is one picture.
+ */
+export const DAILY_IMAGE_LIMIT = 120
 
 async function spend(
   env: Env,

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { boardFiles, isBoardFile } from './imageUpload'
+import { MAX_PDF_PAGES, isPdf, pagesShown } from './pdfPages'
 import {
   WIDTHS,
   boardImageSrc,
   fingerMovesBoard,
   pinchView,
+  placePictures,
   readTouchMode,
   readWidths,
   rectContains,
@@ -143,5 +146,75 @@ describe('finger and pen on one device', () => {
     expect(readTouchMode({ penSeen: false, fingerDraws: false })).toEqual({ penSeen: false, fingerDraws: true })
     expect(readTouchMode({ penSeen: 'yes' })).toEqual({ penSeen: false, fingerDraws: true })
     expect(readTouchMode('nonsense')).toEqual({ penSeen: false, fingerDraws: true })
+  })
+})
+
+describe('placePictures', () => {
+  // The tutor is looking at a 1000 x 600 patch of board starting at (200, 100).
+  const view = { x: 200, y: 100, w: 1000, h: 600 }
+
+  it('centres one picture in the view, no larger than its pixels', () => {
+    expect(placePictures([{ width: 300, height: 200 }], view, undefined, 520, 24)).toEqual([
+      { x: 700 - 150, y: 400 - 100, w: 300, h: 200 },
+    ])
+  })
+
+  it('shrinks one picture to fit: by the width limit, or by the height of the view', () => {
+    const [wide] = placePictures([{ width: 1800, height: 900 }], view, undefined, 520, 24)
+    expect(wide.w).toBe(520)
+    expect(wide.h).toBe(260)
+    // A tall phone photo is held to 70% of the view's height.
+    const [tall] = placePictures([{ width: 1000, height: 1800 }], view, undefined, 520, 24)
+    expect(tall.h).toBeCloseTo(420)
+    expect(tall.w / tall.h).toBeCloseTo(1000 / 1800)
+  })
+
+  it('puts one picture on the point it was dropped at', () => {
+    const [dropped] = placePictures([{ width: 200, height: 100 }], view, { x: 50, y: 60 }, 520, 24)
+    expect(dropped).toEqual({ x: -50, y: 10, w: 200, h: 100 })
+  })
+
+  it('stacks the pages of a PDF top to bottom at a readable width', () => {
+    const page = { width: 1391, height: 1800 }
+    const places = placePictures([page, page, page], view, undefined, 520, 24)
+    expect(places).toHaveLength(3)
+    for (const place of places) {
+      // Full width even though a page is taller than the view: pages are scrolled.
+      expect(place.w).toBe(520)
+      expect(place.x).toBe(700 - 260)
+    }
+    expect(places[0].y).toBeCloseTo(100 + 48)
+    expect(places[1].y).toBeCloseTo(places[0].y + places[0].h + 24)
+    expect(places[2].y).toBeCloseTo(places[1].y + places[1].h + 24)
+  })
+
+  it('starts a dropped PDF at the drop point', () => {
+    const places = placePictures([{ width: 400, height: 500 }, { width: 400, height: 500 }], view, { x: 0, y: 0 }, 520, 24)
+    expect(places[0]).toEqual({ x: -200, y: 0, w: 400, h: 500 })
+    expect(places[1].y).toBe(524)
+  })
+})
+
+describe('files the board accepts', () => {
+  it('takes images and PDFs, and nothing else', () => {
+    expect(isBoardFile({ type: 'image/png' })).toBe(true)
+    expect(isBoardFile({ type: 'image/heic' })).toBe(true)
+    expect(isBoardFile({ type: 'application/pdf' })).toBe(true)
+    expect(isBoardFile({ type: 'text/html' })).toBe(false)
+    expect(isBoardFile({ type: 'application/zip' })).toBe(false)
+    expect(boardFiles(null)).toEqual([])
+  })
+
+  it('recognises a PDF by its type, or by its name when the browser gives no type', () => {
+    expect(isPdf({ type: 'application/pdf', name: 'homework.pdf' })).toBe(true)
+    expect(isPdf({ type: '', name: 'Homework 3.PDF' })).toBe(true)
+    expect(isPdf({ type: 'image/png', name: 'not-really.pdf' })).toBe(false)
+    expect(isPdf({ type: '', name: 'notes.txt' })).toBe(false)
+  })
+
+  it('takes at most the first pages of a long PDF', () => {
+    expect(pagesShown(3)).toBe(3)
+    expect(pagesShown(MAX_PDF_PAGES)).toBe(MAX_PDF_PAGES)
+    expect(pagesShown(240)).toBe(MAX_PDF_PAGES)
   })
 })

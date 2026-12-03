@@ -64,7 +64,7 @@ import {
   type ExportFormat,
 } from './exportBoard'
 import { looksStraight, sweepTouchesStroke, type Point } from './hit'
-import { imageFiles } from './imageUpload'
+import { boardFiles } from './imageUpload'
 import { MathEditor, type MathCommit } from './MathEditor'
 import { renderLatex } from './math'
 import { penBind } from './penInput'
@@ -80,6 +80,7 @@ import {
   fingerMovesBoard,
   mathProps,
   pinchView,
+  placePictures,
   questionProps,
   readTouchMode,
   readWidths,
@@ -127,8 +128,15 @@ interface BoardProps {
   isTutor: boolean
   /** Grade the captured region. Resolves true when the result was posted. */
   onCheck?: (capture: RegionCapture) => Promise<boolean>
-  /** Upload a picture for the board. Resolves null when it could not be added. */
-  onAddImage?: (file: File) => Promise<UploadedImage | null>
+  /**
+   * Upload a file for the board and say what was stored: one picture for an
+   * image, one per page for a PDF, none if it could not be added. `progress`
+   * is called as the pages of a PDF go up.
+   */
+  onAddPictures?: (
+    file: File,
+    progress: (done: number, total: number) => void,
+  ) => Promise<UploadedImage[]>
   onPeers?: (peers: BoardPeer[]) => void
 }
 
@@ -202,6 +210,8 @@ const HOLD_DRIFT = 5
 const HOLD_DRIFT_TOUCH = 9
 /** A line shorter than this (screen pixels) is not straightened: it is a dot or a tick. */
 const STRAIGHT_MIN_LENGTH = 24
+/** The space left between the pages of a PDF, in board units. */
+const PAGE_GAP = 24
 /** A new picture is shown at most this wide, in board units. */
 const IMAGE_START_WIDTH = 520
 const IMAGE_MIN_WIDTH = 48
@@ -387,7 +397,7 @@ const ItemLayer = memo(function ItemLayer({
 // ---------------------------------------------------------------------------
 
 export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
-  { roomId, myUserId, ownerId, isTutor, onCheck, onAddImage, onPeers },
+  { roomId, myUserId, ownerId, isTutor, onCheck, onAddPictures, onPeers },
   ref,
 ) {
   const {
@@ -479,6 +489,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   const [spaceHeld, setSpaceHeld] = useState(false)
   const [resizing, setResizing] = useState<{ id: string; width: number; height: number } | null>(null)
   const [uploading, setUploading] = useState(0)
+  /** Which page of a PDF is going up, for the status line. */
+  const [pageProgress, setPageProgress] = useState<{ done: number; total: number } | null>(null)
 
   const gesture = useRef<Gesture | null>(null)
   // Which pointer owns the gesture, so a second one cannot end or steer it.
@@ -1343,71 +1355,67 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
 
   // --- Pictures (tutor) ----------------------------------------------------
 
-  const addImage = useCallback(
+  const addPictures = useCallback(
     async (file: File, at?: Point) => {
-      if (!onAddImage || !canWrite) return
+      if (!onAddPictures || !canWrite) return
       setUploading((count) => count + 1)
-      let uploaded: UploadedImage | null = null
+      let uploaded: UploadedImage[] = []
       try {
-        uploaded = await onAddImage(file)
+        uploaded = await onAddPictures(file, (done, total) => setPageProgress({ done, total }))
       } finally {
         setUploading((count) => count - 1)
+        setPageProgress(null)
       }
-      if (!uploaded) return
+      if (!uploaded.length) return
 
-      // Shown at a comfortable size in the middle of what the tutor is
-      // looking at (or where it was dropped), never larger than its pixels.
+      // A picture goes in the middle of what the tutor is looking at (or where
+      // it was dropped); the pages of a PDF are stacked below one another.
       const box = containerRef.current?.getBoundingClientRect()
       const v = viewRef.current
-      const viewWidth = (box?.width ?? 900) / v.zoom
-      const viewHeight = (box?.height ?? 600) / v.zoom
-      const fit = Math.min(
-        1,
-        IMAGE_START_WIDTH / uploaded.width,
-        (viewWidth * 0.7) / uploaded.width,
-        (viewHeight * 0.7) / uploaded.height,
-      )
-      const width = uploaded.width * fit
-      const height = uploaded.height * fit
-      const center = at ?? { x: v.x + viewWidth / 2, y: v.y + viewHeight / 2 }
-      const id = crypto.randomUUID()
-      addLocal({
-        id,
-        type: 'image',
-        x: center.x - width / 2,
-        y: center.y - height / 2,
-        width,
-        height,
-        props: { src: uploaded.src },
+      const view = { x: v.x, y: v.y, w: (box?.width ?? 900) / v.zoom, h: (box?.height ?? 600) / v.zoom }
+      const places = placePictures(uploaded, view, at, IMAGE_START_WIDTH, PAGE_GAP)
+      const ids = uploaded.map((picture, index) => {
+        const id = crypto.randomUUID()
+        const place = places[index]
+        addLocal({
+          id,
+          type: 'image',
+          x: place.x,
+          y: place.y,
+          width: place.w,
+          height: place.h,
+          props: { src: picture.src },
+        })
+        return id
       })
-      // Selected, so it can be moved or resized straight away.
+      // Selected, so it can be moved (and one picture resized) straight away.
       setTool('select')
-      setSelection(new Set([id]))
+      setSelection(new Set(ids))
     },
-    [addLocal, canWrite, onAddImage],
+    [addLocal, canWrite, onAddPictures],
   )
 
   // A screenshot on the clipboard goes straight onto the board.
   useEffect(() => {
-    if (!onAddImage) return
+    if (!onAddPictures) return
     const onPaste = (event: ClipboardEvent) => {
       if (isTypingTarget(event.target)) return
-      const files = imageFiles(event.clipboardData)
+      const files = boardFiles(event.clipboardData)
       if (!files.length) return
       event.preventDefault()
-      for (const file of files.slice(0, 4)) void addImage(file)
+      for (const file of files.slice(0, 4)) void addPictures(file)
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [addImage, onAddImage])
+  }, [addPictures, onAddPictures])
 
   const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddImage) return
-    const files = imageFiles(event.dataTransfer)
+    if (!onAddPictures) return
+    const files = boardFiles(event.dataTransfer)
     if (!files.length) return
     event.preventDefault()
     const at = toWorld(event.clientX, event.clientY)
-    for (const file of files.slice(0, 4)) void addImage(file, at)
+    for (const file of files.slice(0, 4)) void addPictures(file, at)
   }
 
   // --- Wheel + keyboard ----------------------------------------------------
@@ -1558,7 +1566,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       }}
       // Dropping an image file on the board adds it where it was dropped.
       onDragOver={(event) => {
-        if (onAddImage && event.dataTransfer.types.includes('Files')) event.preventDefault()
+        if (onAddPictures && event.dataTransfer.types.includes('Files')) event.preventDefault()
       }}
       onDrop={onDrop}
       // A pen's side button and its press-and-hold both ask for a context
@@ -1750,13 +1758,13 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
             </ToolButton>
           </>
         )}
-        {onAddImage && (
+        {onAddPictures && (
           <>
             <button
               type="button"
               className="board-tool"
-              title="Add a picture (or paste a screenshot)"
-              aria-label="Add a picture"
+              title="Add a picture or a PDF (or paste a screenshot)"
+              aria-label="Add a picture or PDF"
               disabled={!canWrite}
               onClick={() => fileInput.current?.click()}
             >
@@ -1765,7 +1773,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
             <input
               ref={fileInput}
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf"
               multiple
               hidden
               data-testid="image-input"
@@ -1773,7 +1781,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
                 const files = Array.from(event.target.files ?? [])
                 // Cleared so that picking the same file again still fires a change.
                 event.target.value = ''
-                for (const file of files.slice(0, 4)) void addImage(file)
+                for (const file of files.slice(0, 4)) void addPictures(file)
               }}
             />
           </>
@@ -1886,7 +1894,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       {uploading > 0 && connected && canWrite && (
         <div className="board-status" role="status">
           <LoaderCircle className="mr-1.5 inline size-3.5 animate-spin align-[-2px]" aria-hidden="true" />
-          Adding the picture
+          {pageProgress && pageProgress.total > 1
+            ? `Adding page ${pageProgress.done + 1} of ${pageProgress.total}`
+            : 'Adding the picture'}
         </div>
       )}
     </div>

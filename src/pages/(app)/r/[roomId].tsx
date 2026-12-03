@@ -14,7 +14,8 @@ import { AuthOverlay, getUserColor, useAuth } from 'deepspace'
 import { Check, Download, Link2, LoaderCircle, MessageSquare, PanelLeft } from 'lucide-react'
 import { Board, type BoardHandle, type BoardPeer, type UploadedImage } from '@/board/Board'
 import type { ExportFormat } from '@/board/exportBoard'
-import { prepareImage } from '@/board/imageUpload'
+import { prepareImage, type PreparedImage } from '@/board/imageUpload'
+import { PdfError, isPdf, pdfPages, type PdfProblem } from '@/board/pdfPages'
 import type { RegionCapture } from '@/board/renderRegion'
 import { RoomChat } from '@/components/room/RoomChat'
 import { TutorPanel } from '@/components/room/TutorPanel'
@@ -243,25 +244,55 @@ function RoomView({ info, me }: { info: RoomInfo; me: Me }) {
   )
 
   // A picture is scaled down and re-encoded here in the browser, then stored
-  // by the worker, which checks that the caller is this room's tutor.
-  const onAddImage = useCallback(
-    async (file: File): Promise<UploadedImage | null> => {
-      let prepared: Awaited<ReturnType<typeof prepareImage>>
+  // by the worker, which checks that the caller is this room's tutor. A PDF
+  // goes the same way, one page at a time.
+  const onAddPictures = useCallback(
+    async (file: File, progress: (done: number, total: number) => void): Promise<UploadedImage[]> => {
+      const store = async (prepared: PreparedImage): Promise<UploadedImage | null> => {
+        const result = await callAction<{ src: string }>('addBoardImage', {
+          roomId,
+          image: prepared.dataUrl,
+        })
+        if (!result.ok) {
+          toast.error('That could not be added', result.error)
+          return null
+        }
+        return { src: result.data.src, width: prepared.width, height: prepared.height }
+      }
+
+      if (!isPdf(file)) {
+        let prepared: PreparedImage
+        try {
+          prepared = await prepareImage(file)
+        } catch {
+          toast.error('That picture could not be added', 'Use an image file such as a PNG or JPEG screenshot or photo, or a PDF.')
+          return []
+        }
+        const stored = await store(prepared)
+        return stored ? [stored] : []
+      }
+
+      const added: UploadedImage[] = []
       try {
-        prepared = await prepareImage(file)
-      } catch {
-        toast.error('That picture could not be added', 'Use an image file such as a PNG or JPEG screenshot or photo.')
-        return null
+        for await (const { image, page, shown, total } of pdfPages(file)) {
+          progress(page - 1, shown)
+          const stored = await store(image)
+          // The reason is already on screen; the pages that made it are kept.
+          if (!stored) break
+          added.push(stored)
+          if (page === shown && total > shown) {
+            toast.info(`Added the first ${shown} of ${total} pages`, 'Split the PDF to add the rest.')
+          }
+        }
+      } catch (error) {
+        const reasons: Record<PdfProblem, string> = {
+          password: 'It is password-protected. Save an unlocked copy and add that.',
+          'too-large': 'It is larger than 40 MB.',
+          unreadable: 'The file could not be opened as a PDF.',
+        }
+        toast.error('That PDF could not be added', reasons[error instanceof PdfError ? error.problem : 'unreadable'])
       }
-      const result = await callAction<{ src: string }>('addBoardImage', {
-        roomId,
-        image: prepared.dataUrl,
-      })
-      if (!result.ok) {
-        toast.error('That picture could not be added', result.error)
-        return null
-      }
-      return { src: result.data.src, width: prepared.width, height: prepared.height }
+      return added
     },
     [roomId, toast],
   )
@@ -413,7 +444,7 @@ function RoomView({ info, me }: { info: RoomInfo; me: Me }) {
             ownerId={ownerId}
             isTutor={isOwner}
             onCheck={isOwner ? onCheck : undefined}
-            onAddImage={isOwner ? onAddImage : undefined}
+            onAddPictures={isOwner ? onAddPictures : undefined}
             onPeers={setPeers}
           />
         </main>

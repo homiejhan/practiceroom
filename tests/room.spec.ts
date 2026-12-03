@@ -689,6 +689,125 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
 })
 
 /**
+ * A small, real PDF: one 300 x 200 point page per entry, each with a block of
+ * colour and a line of text. Written out by hand so the test needs no PDF tool.
+ */
+function makePdf(pages: Array<{ color: string; label: string }>): Buffer {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ]
+  pages.forEach((page, i) => {
+    const content = `${page.color} rg 30 30 240 90 re f 0 0 0 rg BT /F1 22 Tf 30 150 Td (${page.label}) Tj ET`
+    objects.push(
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] ' +
+        `/Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    )
+  })
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objects.forEach((object, i) => {
+    offsets.push(body.length)
+    body += `${i + 1} 0 obj\n${object}\nendobj\n`
+  })
+  const xref = body.length
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  body += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(body, 'latin1')
+}
+
+test('a PDF on the board: each page becomes a picture', async ({ users, browser }) => {
+  test.setTimeout(120_000)
+  const [tutor] = await users(1)
+  const roomPath = await createRoom(tutor.page, 'Homework PDF')
+  const studentContext = await browser.newContext()
+  const student = await studentContext.newPage()
+  await joinAsStudent(student, roomPath, 'Maya')
+  const page = tutor.page
+
+  await page.getByTestId('image-input').setInputFiles({
+    name: 'homework.pdf',
+    mimeType: 'application/pdf',
+    buffer: makePdf([
+      { color: '0.86 0.15 0.15', label: 'Page one' },
+      { color: '0.15 0.39 0.92', label: 'Page two' },
+    ]),
+  })
+  const tutorPages = page.locator('.board-image img')
+  const studentPages = student.locator('.board-image img')
+  await expect(tutorPages).toHaveCount(2, { timeout: 60_000 })
+  await expect(studentPages).toHaveCount(2, { timeout: 15_000 })
+
+  // Each page is an ordinary stored picture: it loads for the student, who
+  // has no account and no PDF reader. A page is drawn far larger than its
+  // size in points so that it is sharp: this small one at four times, 1200
+  // pixels across. (A letter-size page comes out 1800 pixels tall.)
+  await expect
+    .poll(
+      () => studentPages.evaluateAll((all) => all.map((img) => ((img as HTMLImageElement).complete ? (img as HTMLImageElement).naturalWidth : 0))),
+      { timeout: 20_000 },
+    )
+    .toEqual([1200, 1200])
+
+  // The pages are stacked like a document: same edge, one below the other.
+  const first = (await studentPages.nth(0).boundingBox())!
+  const second = (await studentPages.nth(1).boundingBox())!
+  expect(first.width / first.height).toBeCloseTo(300 / 200, 1)
+  expect(Math.round(second.x)).toBe(Math.round(first.x))
+  expect(Math.round(second.width)).toBe(Math.round(first.width))
+  expect(second.y - (first.y + first.height)).toBeGreaterThan(10)
+  expect(second.y - (first.y + first.height)).toBeLessThan(40)
+
+  // And they are the right pages, in order: red then blue, each with its text.
+  const contents = (index: number) =>
+    studentPages.nth(index).evaluate((img) => {
+      const picture = img as HTMLImageElement
+      const canvas = document.createElement('canvas')
+      canvas.width = picture.naturalWidth
+      canvas.height = picture.naturalHeight
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(picture, 0, 0)
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const share = { red: 0, blue: 0, dark: 0 }
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, g, b] = [data[i], data[i + 1], data[i + 2]]
+        if (r > 180 && g < 90 && b < 90) share.red++
+        else if (b > 180 && r < 90 && g < 150) share.blue++
+        else if (r < 60 && g < 60 && b < 60) share.dark++
+      }
+      const pixels = canvas.width * canvas.height
+      return { red: share.red / pixels, blue: share.blue / pixels, dark: share.dark / pixels }
+    })
+  const pageOne = await contents(0)
+  const pageTwo = await contents(1)
+  // The block is 240 x 90 of a 300 x 200 page: 36% of it.
+  expect(pageOne.red).toBeGreaterThan(0.3)
+  expect(pageOne.blue).toBe(0)
+  expect(pageTwo.blue).toBeGreaterThan(0.3)
+  expect(pageTwo.red).toBe(0)
+  expect(pageOne.dark).toBeGreaterThan(0.002)
+  expect(pageTwo.dark).toBeGreaterThan(0.002)
+
+  // Both pages arrive selected, so the document can be moved as one.
+  await expect(page.getByText('2 selected')).toBeVisible()
+  await shot(page, 'pdf-pages')
+
+  // A file that is not really a PDF says so and adds nothing.
+  await page.getByTestId('image-input').setInputFiles({
+    name: 'broken.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('this is not a PDF'),
+  })
+  await expect(page.getByText('That PDF could not be added')).toBeVisible({ timeout: 30_000 })
+  await expect(tutorPages).toHaveCount(2)
+
+  await studentContext.close()
+})
+
+/**
  * A stroke from a stylus, through the browser's own input pipeline: real
  * pointer events whose type is "pen", as an Apple Pencil or a Surface pen sends.
  */
