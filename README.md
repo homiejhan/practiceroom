@@ -22,10 +22,11 @@ explanation to the room chat.
 - **Straight lines**: draw a line and rest at the end of it, and it straightens, as in OneNote.
   Keep holding to move the far end. Only a stroke that already looks like a line is straightened,
   so pausing mid-letter does nothing.
-- **Pictures and PDFs** (tutor only): put a screenshot, a photo of a homework problem or a PDF on
-  the board by picking a file, pasting it, or dropping it in. A PDF arrives as its pages, stacked
-  like a document. Everything sits under the ink, so both people can write on it, and it is part
-  of what Claude sees when the tutor checks a region.
+- **Pictures and PDFs**: the tutor or a student puts a screenshot, a photo of a homework problem
+  or a PDF on the board by picking a file, pasting it, or dropping it in. A PDF arrives as its
+  pages, stacked like a document. Everything sits under the ink, so both people can write on it,
+  and it is part of what Claude sees when the tutor checks a region. Each person can move, resize
+  and remove the pictures they added; the tutor can do that to any of them.
 - **Stylus hardware**: a pen's eraser end erases ink and its side button selects, under whichever
   tool is active. Flip the pen back over and it carries on with that tool.
 - **Math typing that behaves like Desmos**: `/` makes a fraction, `^` an exponent, `sqrt` a
@@ -60,7 +61,7 @@ explanation to the room chat.
 | Worksheet PDF | `latex-compiler/compile` integration, stored with `appFiles` | `src/server/worksheet.ts` |
 | Recap email | `email/send` integration | `src/actions/index.ts` |
 | Graphs, figures and tables | None: a parser and layout of my own, drawn as SVG and as TikZ | `src/visuals/` |
-| Pictures and PDF pages on the board | `appFiles` (app scope); the address is a `CanvasRoom` shape. PDFs are drawn page by page with `pdfjs-dist` in the tutor's browser | `src/board/imageUpload.ts`, `src/board/pdfPages.ts`, `src/actions/index.ts` |
+| Pictures and PDF pages on the board | `appFiles` (app scope); the address is a `CanvasRoom` shape. PDFs are drawn page by page with `pdfjs-dist` in the browser of whoever adds them | `src/board/imageUpload.ts`, `src/board/pdfPages.ts`, `src/server/board-images.ts` |
 | Export to PNG or PDF | None: drawn in the browser, with `html-to-image` for the cards | `src/board/exportBoard.ts` |
 | Tutor's private assistant | The `ai-chat` feature (`ChatPanel` + `streamDeepSpaceAgent`) | `src/components/room/TutorPanel.tsx` |
 | Signing key for guest passes | The app's secrets store (`GUEST_SECRET`) | `src/server/guest.ts` |
@@ -86,10 +87,14 @@ browser edits fails the signature check.
   stamps the verified author name, so nobody can post as someone else or forge a grading result.
 - **Each room's chat is its own record scope**, so reading it requires knowing the room id. One
   shared collection with a public read rule would have exposed every room's chat.
-- **Tutor actions** (generate, check, add a picture) verify that the caller owns the room before
-  reading a key, spending a paid call or storing a file.
-- **Pictures** are scaled down and re-encoded in the tutor's browser, so only plain PNG or JPEG
-  bytes reach storage, and each tutor has a daily allowance. Shape data is written by anyone in
+- **Tutor actions** (generate, check) verify that the caller owns the room before reading a key
+  or spending a paid call.
+- **Pictures** go through a room route that accepts the tutor or a student holding a guest pass
+  for that room, and nobody else. They are scaled down and re-encoded in the browser, and the
+  worker checks the bytes again, so only plain PNG or JPEG reaches storage. A signed-in person has
+  a daily allowance of 120. Students share one of 60 a day across a tutor's rooms, kept apart from
+  the tutor's own: a guest id is new on every join, so counting per student would limit nothing,
+  and a student should not be able to use up the tutor's allowance. Shape data is written by anyone in
   the room, so a picture is only ever shown if its address is one of this app's own files
   (`boardImageSrc` in `src/board/types.ts`); a crafted shape cannot make other people's browsers
   fetch an outside URL.
@@ -184,7 +189,9 @@ selecting and moving on both screens. A third covers the eraser tool, the width 
 two-finger zoom, the last with real touch input through the browser as well as scripted events. A
 fourth adds a two-page PDF and checks that the student sees both pages, in order, as pictures.
 Another uploads and pastes a picture, checks that a student with no account sees it, resizes it,
-writes on it, and confirms the grading capture contains it. Another uses real touch and pen input to check that a finger draws until a pen is used, then
+writes on it, and confirms the grading capture contains it. Another has the student add a picture,
+and checks that the tutor sees it, that the student can move their own but not the tutor's, and
+that the tutor can remove the student's. Another uses real touch and pen input to check that a finger draws until a pen is used, then
 moves the board, and that the switch and the reload both keep the choice. Another draws a wobbly
 line, rests, and checks that it straightens for both people while a curve
 and a quick line do not. A fifth fills a board with a picture, a question card, ink, highlighter and typed math, exports it
@@ -209,9 +216,12 @@ and a table-and-graph question to confirm it writes blocks the app can draw.
   it as a picture, so a student needs nothing extra to see it and everything that works on a
   picture works on a page. The cost: its text cannot be selected, only the first 10 pages of a
   PDF are added, and a password-protected PDF cannot be opened.
-- **Only the tutor can add, move or remove a picture.** Moving and removing are rules of the
-  interface, like question cards. A picture's address is public to anyone who has it, as a
-  worksheet link is, and removing it from the board does not delete the stored file.
+- **A picture is its adder's to move or remove, and the tutor's.** Those are rules of the
+  interface, like question cards: the server records who added each shape, but `CanvasRoom` does
+  not stop another member's browser from moving it. A picture's address is public to anyone who
+  has it, as a worksheet link is, and removing it from the board does not delete the stored file.
+- **Anyone with the room link can add pictures to it**, up to the students' daily allowance. They
+  are stored at the app owner's cost, which is what that allowance is for.
 - **An export is a picture of the board.** The PDF is one page holding that picture, so its text
   cannot be selected, and a very large board is scaled down to stay inside the browser's limit on
   image size. Ink and pictures are drawn directly; typed math and question cards go through an

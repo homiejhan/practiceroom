@@ -43,7 +43,7 @@ export async function callAction<T>(
 
 export async function roomRequest<T>(
   roomId: string,
-  path: '' | '/join' | '/messages',
+  path: '' | '/join' | '/messages' | '/pictures',
   body?: Record<string, unknown>,
 ): Promise<ApiResult<T>> {
   try {

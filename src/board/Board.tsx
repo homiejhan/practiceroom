@@ -5,7 +5,7 @@
  * room's CanvasRoom through `useCanvas`; cursors and the tutor's check box
  * travel through the room's PresenceRoom through `usePresenceRoom`. This
  * component adds the tools on top: pan, select, type, pen, highlighter,
- * eraser, and (tutor only) pictures and the region box that Claude grades.
+ * eraser, pictures, and (tutor only) the region box that Claude grades.
  *
  * A stylus's hardware controls work under any tool (see `penInput.ts`): its
  * eraser end erases ink and its side button selects, each for one gesture.
@@ -79,6 +79,7 @@ import {
   boardImageSrc,
   fingerMovesBoard,
   mathProps,
+  mayChange,
   pinchView,
   placePictures,
   questionProps,
@@ -294,17 +295,20 @@ const StrokeLayer = memo(function StrokeLayer({
 })
 
 /**
- * Pictures sit under everything else, so they can be written on. Only the
- * tutor can pick them up; for a student they are part of the background.
+ * Pictures sit under everything else, so they can be written on. A person can
+ * pick up the ones they added, and the tutor any of them; the rest are part
+ * of the background.
  */
 const ImageLayer = memo(function ImageLayer({
   images,
   selected,
   hittable,
+  canPick,
 }: {
   images: Shape[]
   selected: Set<string>
   hittable: boolean
+  canPick: (shape: Shape) => boolean
 }) {
   return (
     <>
@@ -321,7 +325,7 @@ const ImageLayer = memo(function ImageLayer({
               top: shape.y,
               width: shape.width,
               height: shape.height,
-              pointerEvents: hittable ? 'auto' : 'none',
+              pointerEvents: hittable && canPick(shape) ? 'auto' : 'none',
             }}
           >
             <img src={src} alt="Picture on the board" draggable={false} decoding="async" />
@@ -814,12 +818,11 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
 
   // --- Pointer gestures ----------------------------------------------------
 
-  // Question cards and pictures are the tutor's to move or remove. CanvasRoom
-  // has no per-shape permissions, so this is a rule of the interface only.
+  // Question cards are the tutor's to move or remove, and a picture belongs to
+  // whoever added it (see `mayChange`).
   const canMove = useCallback(
-    (shape: Shape | undefined): boolean =>
-      !!shape && (isTutor || (shape.type !== 'question' && shape.type !== 'image')),
-    [isTutor],
+    (shape: Shape | undefined): boolean => !!shape && mayChange(shape, { userId: myUserId, isTutor }),
+    [isTutor, myUserId],
   )
 
   const finishStroke = useCallback(
@@ -915,8 +918,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     for (let i = shapesHere.length - 1; i >= 0; i--) {
       const shape = shapesHere[i]
       if (shape.type === 'stroke') continue
-      // For a student a picture is background, not something to pick up.
-      if (shape.type === 'image' && !isTutor) continue
+      // Someone else's picture is background, not something to pick up.
+      if (shape.type === 'image' && !canMove(shape)) continue
       const box = measure(shape)
       if (
         point.x >= box.x &&
@@ -1323,7 +1326,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
           const rect = measure(shape)
           // A picture is something to write on: the box picks it up only when
           // it holds the whole picture, so selecting ink on top leaves it be.
-          if (shape.type === 'image') return isTutor && rectContains(box, rect)
+          if (shape.type === 'image') return canMove(shape) && rectContains(box, rect)
           return rectsOverlap(rect, box)
         })
         setSelection((prev) => {
@@ -1353,7 +1356,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     }
   }
 
-  // --- Pictures (tutor) ----------------------------------------------------
+  // --- Pictures ------------------------------------------------------------
 
   const addPictures = useCallback(
     async (file: File, at?: Point) => {
@@ -1368,7 +1371,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       }
       if (!uploaded.length) return
 
-      // A picture goes in the middle of what the tutor is looking at (or where
+      // A picture goes in the middle of what the person is looking at (or where
       // it was dropped); the pages of a PDF are stacked below one another.
       const box = containerRef.current?.getBoundingClientRect()
       const v = viewRef.current
@@ -1544,8 +1547,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   // The one selected picture gets a corner handle to resize it by.
   const [onlySelected] = selection.size === 1 ? [...selection] : []
   const resizable =
-    isTutor && tool === 'select' && !panCursor
-      ? images.find((image) => image.id === onlySelected)
+    tool === 'select' && !panCursor
+      ? images.find((image) => image.id === onlySelected && canMove(image))
       : undefined
 
   return (
@@ -1585,7 +1588,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         <ImageLayer
           images={images}
           selected={selection}
-          hittable={isTutor && tool === 'select' && !panCursor}
+          hittable={tool === 'select' && !panCursor}
+          canPick={canMove}
         />
         <div ref={itemsLayer} className="board-items">
           <ItemLayer

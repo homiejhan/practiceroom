@@ -22,15 +22,23 @@ export const DAILY_AI_LIMIT = 80
 export const DAILY_EMAIL_LIMIT = 10
 
 /**
- * Pictures each tutor may put on their boards per UTC day. They are stored in
- * the owner's files. Each page of a PDF is one picture.
+ * Pictures each signed-in person may put on boards per UTC day. They are
+ * stored in the owner's files. Each page of a PDF is one picture.
  */
 export const DAILY_IMAGE_LIMIT = 120
+
+/**
+ * Pictures the students in one tutor's rooms may add per UTC day, all of them
+ * together. A student is a guest whose id is new every time they join, so a
+ * count kept per student would limit nothing. It is kept apart from the
+ * tutor's own allowance so that a student cannot use that up.
+ */
+export const DAILY_STUDENT_IMAGE_LIMIT = 60
 
 async function spend(
   env: Env,
   userId: string,
-  bucket: '' | '_email' | '_image',
+  bucket: '' | '_email' | '_image' | '_student_image',
   limit: number,
   refusal: string,
 ): Promise<string | null> {
@@ -78,5 +86,19 @@ export function spendBoardImage(env: Env, userId: string): Promise<string | null
     '_image',
     DAILY_IMAGE_LIMIT,
     `You have added today's ${DAILY_IMAGE_LIMIT} pictures. The limit resets at midnight UTC.`,
+  )
+}
+
+/**
+ * Count one picture added by a student in one of `ownerId`'s rooms; same
+ * contract as {@link spendAiCall}.
+ */
+export function spendStudentImage(env: Env, ownerId: string): Promise<string | null> {
+  return spend(
+    env,
+    ownerId,
+    '_student_image',
+    DAILY_STUDENT_IMAGE_LIMIT,
+    `Students in this tutor's rooms have added today's ${DAILY_STUDENT_IMAGE_LIMIT} pictures. The limit resets at midnight UTC.`,
   )
 }

@@ -1,5 +1,6 @@
 /**
- * Room HTTP routes: look a room up, join it with a name, post to its chat.
+ * Room HTTP routes: look a room up, join it with a name, post to its chat,
+ * put a picture on its board.
  *
  * These are the only routes a student (no account) can write through, so each
  * one resolves a verified participant first: a signed-in user from their JWT,
@@ -9,6 +10,8 @@
 import type { Context, Hono } from 'hono'
 import type { VerifyResult } from 'deepspace/worker'
 import { roomScopeId } from '../schemas/practice-schemas.js'
+import { spendBoardImage, spendStudentImage } from './ai-usage.js'
+import { storeBoardImage } from './board-images.js'
 import {
   cleanDisplayName,
   guestCookie,
@@ -119,5 +122,25 @@ export function registerRoomRoutes(app: Hono<AppContext>, resolveAuth: ResolveAu
     )
     if (!result.success) return c.json({ error: 'Could not post the message.' }, 500)
     return c.json({ recordId: result.data.recordId })
+  })
+
+  // Anyone in the room can put a picture on its board. It goes in the app's
+  // files under a random key, which anyone with the address can read: that is
+  // what lets a student with no account see it. Storage is at the owner's
+  // cost, so each picture is counted: against the account of someone who is
+  // signed in, and against the room's tutor's allowance for students otherwise.
+  app.post('/api/rooms/:roomId/pictures', async (c) => {
+    const roomId = c.req.param('roomId')
+    const room = await getRoom(c.env, roomId)
+    if (!room) return c.json({ error: 'Room not found' }, 404)
+    const me = await resolveParticipant(c, resolveAuth, roomId)
+    if (!me) return c.json({ error: 'Join the room before adding a picture.' }, 401)
+
+    const body = await c.req.json<{ image?: unknown }>().catch(() => ({ image: undefined }))
+    const stored = await storeBoardImage(c.env, { roomId, ownerId: room.ownerId }, body.image, () =>
+      me.isGuest ? spendStudentImage(c.env, room.ownerId) : spendBoardImage(c.env, me.userId),
+    )
+    if (!stored.ok) return c.json({ error: stored.error }, stored.status)
+    return c.json({ src: stored.src })
   })
 }

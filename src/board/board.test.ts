@@ -5,6 +5,7 @@ import {
   WIDTHS,
   boardImageSrc,
   fingerMovesBoard,
+  mayChange,
   pinchView,
   placePictures,
   readTouchMode,
@@ -216,5 +217,33 @@ describe('files the board accepts', () => {
     expect(pagesShown(3)).toBe(3)
     expect(pagesShown(MAX_PDF_PAGES)).toBe(MAX_PDF_PAGES)
     expect(pagesShown(240)).toBe(MAX_PDF_PAGES)
+  })
+})
+
+describe('who may move or remove a shape', () => {
+  const shape = (type: string, createdBy: string): Shape =>
+    ({ id: type, type, x: 0, y: 0, width: 10, height: 10, props: {}, createdBy }) as unknown as Shape
+  const tutor = { userId: 'tutor', isTutor: true }
+  const maya = { userId: 'guest-maya', isTutor: false }
+
+  it('lets the tutor change anything', () => {
+    for (const type of ['stroke', 'math', 'question', 'image']) {
+      expect(mayChange(shape(type, 'guest-maya'), tutor), type).toBe(true)
+      expect(mayChange(shape(type, 'tutor'), tutor), type).toBe(true)
+    }
+  })
+
+  it('lets a student change a picture they added, and nobody else\'s', () => {
+    expect(mayChange(shape('image', 'guest-maya'), maya)).toBe(true)
+    expect(mayChange(shape('image', 'tutor'), maya)).toBe(false)
+    expect(mayChange(shape('image', 'guest-noor'), maya)).toBe(false)
+    // An id that is missing on either side is nobody's.
+    expect(mayChange(shape('image', ''), { userId: '', isTutor: false })).toBe(false)
+  })
+
+  it('keeps question cards with the tutor and leaves ink and typed math shared', () => {
+    expect(mayChange(shape('question', 'tutor'), maya)).toBe(false)
+    expect(mayChange(shape('stroke', 'tutor'), maya)).toBe(true)
+    expect(mayChange(shape('math', 'guest-noor'), maya)).toBe(true)
   })
 })

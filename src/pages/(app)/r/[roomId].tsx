@@ -245,13 +245,12 @@ function RoomView({ info, me }: { info: RoomInfo; me: Me }) {
   )
 
   // A picture is scaled down and re-encoded here in the browser, then stored
-  // by the worker, which checks that the caller is this room's tutor. A PDF
-  // goes the same way, one page at a time.
+  // by the worker, which checks that the caller is in this room: the tutor, or
+  // a student with a guest pass. A PDF goes the same way, one page at a time.
   const onAddPictures = useCallback(
     async (file: File, progress: (done: number, total: number) => void): Promise<UploadedImage[]> => {
       const store = async (prepared: PreparedImage): Promise<UploadedImage | null> => {
-        const result = await callAction<{ src: string }>('addBoardImage', {
-          roomId,
+        const result = await roomRequest<{ src: string }>(roomId, '/pictures', {
           image: prepared.dataUrl,
         })
         if (!result.ok) {
@@ -445,7 +444,7 @@ function RoomView({ info, me }: { info: RoomInfo; me: Me }) {
             ownerId={ownerId}
             isTutor={isOwner}
             onCheck={isOwner ? onCheck : undefined}
-            onAddPictures={isOwner ? onAddPictures : undefined}
+            onAddPictures={onAddPictures}
             onPeers={setPeers}
           />
         </main>

@@ -13,7 +13,7 @@
  */
 
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { test, expect, loadAllTestAccounts } from 'deepspace/testing'
 
 const usableTestAccounts = loadAllTestAccounts().length
@@ -552,12 +552,18 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
     return canvas.toDataURL('image/png').split(',')[1]
   })
 
-  // Only the tutor can add one, in the interface and on the server.
-  await expect(student.getByRole('button', { name: 'Add a picture' })).toHaveCount(0)
-  const refused = await student.request.post('/api/actions/addBoardImage', {
-    data: { roomId, image: `data:image/png;base64,${pngBase64}` },
+  // Someone who has not joined the room cannot add one, and neither can a
+  // file that only claims to be a picture.
+  const outsider = await browser.newContext()
+  const refused = await outsider.request.post(`/api/rooms/${roomId}/pictures`, {
+    data: { image: `data:image/png;base64,${pngBase64}` },
   })
   expect(refused.status()).toBe(401)
+  await outsider.close()
+  const notAPicture = await student.request.post(`/api/rooms/${roomId}/pictures`, {
+    data: { image: `data:image/png;base64,${Buffer.from('<svg onload="alert(1)">').toString('base64')}` },
+  })
+  expect(notAPicture.status()).toBe(400)
 
   await page.getByTestId('image-input').setInputFiles({
     name: 'homework.png',
@@ -602,8 +608,8 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
   await expect(inkPaths(page)).toHaveCount(2, { timeout: 10_000 })
   await shot(page, 'pictures-annotated')
 
-  // For the student the picture is background: dragging across it selects
-  // their ink and leaves the picture where it is.
+  // The tutor's picture is background for the student: dragging across it
+  // selects their ink and leaves the picture where it is.
   await student.keyboard.press('2')
   await student.mouse.move(studentSide.x + 30, studentSide.y + 230)
   await student.mouse.down()
@@ -695,6 +701,105 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
   await expect(studentPicture).toHaveCount(1, { timeout: 10_000 })
   await page.keyboard.press('ControlOrMeta+z')
   await expect(studentPicture).toHaveCount(2, { timeout: 10_000 })
+
+  await studentContext.close()
+})
+
+test('a student adds a picture too, and each person moves only their own', async ({ users, browser }) => {
+  test.setTimeout(120_000)
+  const [tutor] = await users(1)
+  const roomPath = await createRoom(tutor.page, 'Student photo')
+  const studentContext = await browser.newContext()
+  const student = await studentContext.newPage()
+  await joinAsStudent(student, roomPath, 'Maya')
+  const page = tutor.page
+
+  // A small stand-in for a photo: 180 x 120, a block of one colour.
+  const png = (color: string) =>
+    page.evaluate((fill) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 180
+      canvas.height = 120
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = fill
+      ctx.fillRect(0, 0, 180, 120)
+      return canvas.toDataURL('image/png').split(',')[1]
+    }, color)
+  const file = async (name: string, color: string) => ({
+    name,
+    mimeType: 'image/png',
+    buffer: Buffer.from(await png(color), 'base64'),
+  })
+  const loaded = (pictures: Locator) =>
+    pictures.evaluateAll((all) =>
+      all.map((img) => ((img as HTMLImageElement).complete ? (img as HTMLImageElement).naturalWidth : 0)),
+    )
+
+  // The student, who has no account, has the same button as the tutor.
+  await expect(student.getByRole('button', { name: 'Add a picture or PDF' })).toBeVisible()
+  await student.getByTestId('image-input').setInputFiles(await file('my-work.png', '#2563eb'))
+  const studentSide = student.locator('.board-image')
+  const tutorSide = page.locator('.board-image')
+  await expect(studentSide).toHaveCount(1, { timeout: 30_000 })
+  await expect(tutorSide).toHaveCount(1, { timeout: 15_000 })
+  await expect.poll(() => loaded(tutorSide.locator('img')), { timeout: 15_000 }).toEqual([180])
+  const mineId = (await studentSide.getAttribute('data-shape-id'))!
+  const mine = `.board-image[data-shape-id="${mineId}"]`
+  const theirs = `.board-image:not([data-shape-id="${mineId}"])`
+
+  // It is the student's to handle: selected, with a corner to resize it by,
+  // and dragging it moves it for the tutor as well.
+  await expect(student.locator('[data-tool="select"]')).toHaveAttribute('aria-pressed', 'true')
+  await expect(student.locator('.board-resize')).toBeVisible()
+  const before = (await page.locator(mine).boundingBox())!
+  const grab = (await student.locator(mine).boundingBox())!
+  await student.mouse.move(grab.x + grab.width / 2, grab.y + grab.height / 2)
+  await student.mouse.down()
+  await student.mouse.move(grab.x + grab.width / 2 - 60, grab.y + grab.height / 2, { steps: 5 })
+  await student.mouse.up()
+  await expect
+    .poll(async () => Math.round((await page.locator(mine).boundingBox())!.x), { timeout: 10_000 })
+    .toBe(Math.round(before.x - 60))
+
+  // The tutor looks a little further down the board and adds one of their own.
+  const board = await boardBox(page)
+  await page.keyboard.press('1')
+  await page.mouse.move(board.x + board.width / 2, board.y + board.height - 120)
+  await page.mouse.down()
+  await page.mouse.move(board.x + board.width / 2, board.y + board.height - 300, { steps: 5 })
+  await page.mouse.up()
+  await page.getByTestId('image-input').setInputFiles(await file('problem.png', '#dc2626'))
+  await expect(tutorSide).toHaveCount(2, { timeout: 30_000 })
+  await expect(studentSide).toHaveCount(2, { timeout: 15_000 })
+  await expect.poll(() => loaded(studentSide.locator('img')), { timeout: 15_000 }).toEqual([180, 180])
+  await shot(student, 'student-picture')
+
+  // The student cannot pick the tutor's picture up: a click on it selects
+  // nothing, and a box around both pictures takes only their own.
+  const tutors = (await student.locator(theirs).boundingBox())!
+  const own = (await student.locator(mine).boundingBox())!
+  await student.mouse.click(tutors.x + tutors.width / 2, tutors.y + tutors.height / 2)
+  await expect(student.locator('.board-image.is-selected')).toHaveCount(0)
+  await expect(student.locator('.board-resize')).toHaveCount(0)
+  const left = Math.min(tutors.x, own.x) - 16
+  const top = Math.min(tutors.y, own.y) - 16
+  const right = Math.max(tutors.x + tutors.width, own.x + own.width) + 16
+  const bottom = Math.max(tutors.y + tutors.height, own.y + own.height) + 16
+  await student.mouse.move(left, top)
+  await student.mouse.down()
+  await student.mouse.move(right, bottom, { steps: 6 })
+  await student.mouse.up()
+  await expect(student.getByText('1 selected')).toBeVisible()
+  await expect(student.locator(`${mine}.is-selected`)).toHaveCount(1)
+  await expect(student.locator(`${theirs}.is-selected`)).toHaveCount(0)
+
+  // The tutor can tidy a student's picture away; their own stays for everyone.
+  await page.locator(mine).click()
+  await expect(page.getByText('1 selected')).toBeVisible()
+  await page.keyboard.press('Delete')
+  await expect(studentSide).toHaveCount(1, { timeout: 10_000 })
+  await expect(tutorSide).toHaveCount(1)
+  await expect(student.locator(mine)).toHaveCount(0)
 
   await studentContext.close()
 })

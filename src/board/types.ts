@@ -143,6 +143,22 @@ export function boardImageSrc(shape: Shape): string | null {
   return src
 }
 
+/**
+ * Whether a person may move, resize or remove a shape.
+ *
+ * Question cards are the tutor's. A picture belongs to whoever added it, and
+ * the tutor can tidy away any of them; to everyone else it is background to
+ * write on. Ink and typed math are shared. CanvasRoom has no per-shape
+ * permissions, so this is a rule of the interface only; `createdBy` itself is
+ * set by the server from the verified identity, not by the browser.
+ */
+export function mayChange(shape: Shape, me: { userId: string; isTutor: boolean }): boolean {
+  if (me.isTutor) return true
+  if (shape.type === 'question') return false
+  if (shape.type === 'image') return !!me.userId && shape.createdBy === me.userId
+  return true
+}
+
 export const strokeProps = (shape: Shape): StrokeProps => shape.props as unknown as StrokeProps
 export const mathProps = (shape: Shape): MathProps => shape.props as unknown as MathProps
 export const questionProps = (shape: Shape): QuestionProps =>
