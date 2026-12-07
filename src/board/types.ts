@@ -1,12 +1,14 @@
 /**
  * Whiteboard vocabulary: tools, ink colors, and the kinds of shape the board
- * stores in the room's CanvasRoom (ink strokes, typed math, question cards
- * and pictures).
+ * stores in the room's CanvasRoom (ink strokes, text labels, typed functions,
+ * question cards and pictures).
  */
 
 import type { CanvasShapeClient } from 'deepspace'
+import { FONT_SIZE, readFontSize, readRuns, type TextRun } from './text'
 
-export type Tool = 'pan' | 'select' | 'type' | 'pen' | 'highlighter' | 'eraser' | 'region'
+/** `text` types a label in words; `math` types a function, with MathLive. */
+export type Tool = 'pan' | 'select' | 'text' | 'math' | 'pen' | 'highlighter' | 'eraser' | 'region'
 
 export interface Swatch {
   name: string
@@ -86,7 +88,6 @@ export function fingerMovesBoard(mode: TouchMode, tool: Tool): boolean {
 export const HIGHLIGHTER_OPACITY = 0.38
 
 export const QUESTION_CARD_WIDTH = 380
-export const MATH_FONT_SIZE = 24
 
 export type Shape = CanvasShapeClient
 
@@ -98,8 +99,24 @@ export interface StrokeProps {
   hl: boolean
 }
 
+/**
+ * A typed function. `w`/`h` are its size in board units when it was last
+ * placed; `size` is its font size, missing on functions typed before sizes
+ * existed (they are FONT_SIZE.math).
+ */
 export interface MathProps {
   latex: string
+  size?: number
+  w?: number
+  h?: number
+}
+
+/** A text label: runs of words, each in its own styles (see text.ts). */
+export interface LabelProps {
+  runs: TextRun[]
+  size: number
+  w: number
+  h: number
 }
 
 export interface QuestionProps {
@@ -148,7 +165,7 @@ export function boardImageSrc(shape: Shape): string | null {
  *
  * Question cards are the tutor's. A picture belongs to whoever added it, and
  * the tutor can tidy away any of them; to everyone else it is background to
- * write on. Ink and typed math are shared. CanvasRoom has no per-shape
+ * write on. Ink, labels and functions are shared. CanvasRoom has no per-shape
  * permissions, so this is a rule of the interface only; `createdBy` itself is
  * set by the server from the verified identity, not by the browser.
  */
@@ -161,6 +178,19 @@ export function mayChange(shape: Shape, me: { userId: string; isTutor: boolean }
 
 export const strokeProps = (shape: Shape): StrokeProps => shape.props as unknown as StrokeProps
 export const mathProps = (shape: Shape): MathProps => shape.props as unknown as MathProps
+
+/** A label or a function: typed, with a font size. */
+export const isTyped = (shape: Shape): boolean => shape.type === 'text' || shape.type === 'math'
+
+/** A label's runs, checked (anyone in the room can write a shape's props). */
+export const labelRuns = (shape: Shape): TextRun[] => readRuns((shape.props as { runs?: unknown }).runs)
+
+/** The font size of a label or function, in board units. */
+export const itemFontSize = (shape: Shape): number =>
+  readFontSize(
+    (shape.props as { size?: unknown }).size,
+    shape.type === 'text' ? FONT_SIZE.label : FONT_SIZE.math,
+  )
 export const questionProps = (shape: Shape): QuestionProps =>
   shape.props as unknown as QuestionProps
 

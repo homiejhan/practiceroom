@@ -15,6 +15,7 @@
 import path from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { test, expect, loadAllTestAccounts } from 'deepspace/testing'
+import { MATH_GUIDE } from '../src/board/mathGuide'
 
 const usableTestAccounts = loadAllTestAccounts().length
 test.skip(
@@ -96,7 +97,7 @@ test('a student joins by name and the board, cursors and chat sync both ways', a
   await expect(inkPaths(student)).toHaveCount(2, { timeout: 10_000 })
 
   // Highlighter ink lands on its own blended layer for the other side too.
-  await student.keyboard.press('5')
+  await student.keyboard.press('6')
   await drawLine(student, studentBox.x + 300, studentBox.y + 230, studentBox.x + 460, studentBox.y + 230)
   await expect(tutor.page.locator('.board-world svg[style*="multiply"] path[stroke-linejoin="round"]')).toHaveCount(1, {
     timeout: 10_000,
@@ -124,7 +125,7 @@ test('a student joins by name and the board, cursors and chat sync both ways', a
   await expect.poll(() => allPaths(student), { timeout: 10_000 }).not.toBe(before)
   // The tutor's own copy moved too (the server does not echo a move to its sender).
   expect(await allPaths(tutor.page)).toBe(await allPaths(student))
-  await tutor.page.keyboard.press('4')
+  await tutor.page.keyboard.press('5')
 
   // Cursors: each side sees the other's name, taken from the verified identity.
   await student.mouse.move(studentBox.x + 380, studentBox.y + 320)
@@ -132,8 +133,8 @@ test('a student joins by name and the board, cursors and chat sync both ways', a
   await tutor.page.mouse.move(tutorBox.x + 300, tutorBox.y + 300)
   await expect(student.locator('.board-cursor-label')).toContainText('(tutor)', { timeout: 10_000 })
 
-  // Typed math: the Type tool turns "1/2" into a fraction, like Desmos.
-  await student.keyboard.press('3')
+  // Typed math: the Function tool turns "1/2" into a fraction, like Desmos.
+  await student.keyboard.press('4')
   await student.mouse.click(studentBox.x + 320, studentBox.y + 440)
   await expect(student.locator('math-field')).toBeFocused()
   await student.keyboard.type('x=1/2')
@@ -416,7 +417,7 @@ test('the eraser tool, adjustable widths and two-finger zoom', async ({ users, b
   await expect.poll(() => strokeWidths(student), { timeout: 10_000 }).toEqual(['8.5'])
 
   // The highlighter has its own width.
-  await page.keyboard.press('5')
+  await page.keyboard.press('6')
   await widthOf('Highlighter width').focus()
   await page.keyboard.press('Home')
   await drawLine(page, ...at(420, 320), ...at(640, 320))
@@ -451,13 +452,13 @@ test('the eraser tool, adjustable widths and two-finger zoom', async ({ users, b
   await page.keyboard.press('ControlOrMeta+z')
   await expect(inkPaths(student)).toHaveCount(2, { timeout: 10_000 })
 
-  // The eraser took 6, so the tutor's check tool is now 7.
-  await page.keyboard.press('7')
+  // Text and Function are 3 and 4, so the eraser is 7 and the tutor's check tool 8.
+  await page.keyboard.press('8')
   await expect(page.locator('[data-tool="region"]')).toHaveAttribute('aria-pressed', 'true')
 
   // Two fingers spreading zoom in around the point between them, whatever
   // tool is selected, and leave no ink behind. Here the pen is selected.
-  await page.keyboard.press('4')
+  await page.keyboard.press('5')
   const zoom = page.locator('.board-zoom-value')
   await expect(zoom).toHaveText('100%')
   const strokeBox = () => inkPaths(page).first().boundingBox()
@@ -600,7 +601,7 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
 
   // Ink goes on top of it, and the student can write on it too.
   const picture = (await tutorPicture.boundingBox())!
-  await page.keyboard.press('4')
+  await page.keyboard.press('5')
   await drawLine(page, picture.x + 60, picture.y + 200, picture.x + 260, picture.y + 200)
   await expect(inkPaths(student)).toHaveCount(1, { timeout: 10_000 })
   const studentSide = (await studentPicture.boundingBox())!
@@ -663,7 +664,7 @@ test('a picture on the board: upload, paste, share, resize and grade', async ({ 
   // With billed calls allowed, do it for real: the student types an answer on
   // the photographed problem, and Claude reads the problem from the picture.
   if (process.env.RUN_AI_TESTS === '1') {
-    await student.keyboard.press('3')
+    await student.keyboard.press('4')
     await student.mouse.click(studentSide.x + 80, studentSide.y + studentSide.height - 40)
     await expect(student.locator('math-field')).toBeFocused()
     await student.keyboard.type('x=5')
@@ -1010,7 +1011,7 @@ test('once a pen is used, a finger moves the board instead of drawing', async ({
   await page.keyboard.press('Escape')
 
   // The switch lets fingers draw again.
-  await page.keyboard.press('4')
+  await page.keyboard.press('5')
   await touchSwitch.click()
   await expect(touchSwitch).toHaveText('Finger draws')
   await finger(at(420, 500), at(480, 506), at(540, 498), at(600, 504))
@@ -1090,7 +1091,7 @@ test('resting at the end of a line straightens it', async ({ users, browser }) =
   expect(await shapeOf(student, 2)).not.toMatch(STRAIGHT)
 
   // The highlighter straightens the same way.
-  await page.keyboard.press('5')
+  await page.keyboard.press('6')
   await page.mouse.move(...at(640, 300))
   await page.mouse.down()
   await page.mouse.move(...at(700, 305), { steps: 4 })
@@ -1100,6 +1101,219 @@ test('resting at the end of a line straightens it', async ({ users, browser }) =
   const highlight = student.locator('.board-world svg[style*="multiply"] path[stroke-linejoin="round"]')
   await expect(highlight).toHaveCount(1, { timeout: 10_000 })
   expect(await highlight.getAttribute('d')).toMatch(STRAIGHT)
+
+  await studentContext.close()
+})
+
+/** Each run of a label as drawn, with the styles it was drawn in. */
+const labelSpans = (target: Page) =>
+  target.locator('.board-text span').evaluateAll((spans) =>
+    spans.map((span) => {
+      const style = getComputedStyle(span)
+      return {
+        t: span.textContent ?? '',
+        b: Number(style.fontWeight) >= 700,
+        i: style.fontStyle === 'italic',
+        u: style.textDecorationLine.includes('underline'),
+        s: style.textDecorationLine.includes('line-through'),
+      }
+    }),
+  )
+
+const fontSizeOf = (locator: Locator) => locator.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))
+
+test('labels in four styles, functions, font sizes and the shortcut guide', async ({ users, browser }) => {
+  test.setTimeout(120_000)
+  const [tutor] = await users(1)
+  const roomPath = await createRoom(tutor.page, 'Labels and functions')
+  const studentContext = await browser.newContext()
+  const student = await studentContext.newPage()
+  await joinAsStudent(student, roomPath, 'Maya')
+
+  const page = tutor.page
+  const box = await boardBox(page)
+  const at = (x: number, y: number): [number, number] => [box.x + x, box.y + y]
+
+  // Two typing tools: a T for words, an italic f(x) for functions.
+  await expect(page.locator('[data-tool="text"]')).toHaveAttribute('title', 'Text (3)')
+  await expect(page.locator('[data-tool="math"]')).toHaveText('f(x)')
+  await expect(page.locator('[data-tool="math"]')).toHaveAttribute('title', 'Function (4)')
+
+  // A label. One word is made bold with the shortcut and italic with the
+  // button, a second line is started, a word on it struck through, and then
+  // the underline button, with nothing selected, underlines the whole label.
+  await page.keyboard.press('3')
+  await page.mouse.click(...at(260, 150))
+  const editor = page.getByRole('textbox', { name: 'Label text' })
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('Step 1 factor it')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft')
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.press('ControlOrMeta+b')
+  await expect(page.getByRole('button', { name: 'Bold' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Italic' }).click()
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.type('then solve')
+  await page.keyboard.press('Home')
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('ControlOrMeta+Shift+x')
+  await page.keyboard.press('End')
+  await page.getByRole('button', { name: 'Underline' }).click()
+  await shot(page, 'label-editing')
+  await page.keyboard.press('Enter')
+
+  // The student sees the same words in the same styles, on two lines.
+  await expect(student.locator('.board-text')).toHaveCount(1, { timeout: 10_000 })
+  const spans = await labelSpans(student)
+  expect(spans.map((span) => span.t).join('')).toBe('Step 1 factor it\nthen solve')
+  /** The styles of each word, as "word:biu s" with a dash for each style that is off. */
+  const words = spans
+    .flatMap((span) =>
+      span.t
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((word) => `${word}:${span.b ? 'b' : '-'}${span.i ? 'i' : '-'}${span.u ? 'u' : '-'}${span.s ? 's' : '-'}`),
+    )
+  expect(words).toEqual(['Step:--u-', '1:--u-', 'factor:biu-', 'it:--u-', 'then:--us', 'solve:--u-'])
+  const studentLabel = student.locator('.board-text')
+  expect(await fontSizeOf(studentLabel)).toBe(20)
+
+  // Selected, a label takes a typed size...
+  await page.keyboard.press('2')
+  await page.locator('.board-text').click()
+  await expect(page.getByText('1 selected')).toBeVisible()
+  const sizeBox = page.getByTestId('font-size')
+  await expect(sizeBox).toHaveValue('20')
+  await sizeBox.fill('36')
+  await sizeBox.press('Enter')
+  await expect.poll(() => fontSizeOf(studentLabel), { timeout: 10_000 }).toBe(36)
+
+  // ...or the size its corner is dragged to: twice as far along, twice as big.
+  const handle = page.locator('[data-size-handle]')
+  const label = (await page.locator('.board-text').boundingBox())!
+  const corner = (await handle.boundingBox())!
+  const cornerX = corner.x + corner.width / 2
+  const cornerY = corner.y + corner.height / 2
+  await page.mouse.move(cornerX, cornerY)
+  await page.mouse.down()
+  await page.mouse.move(cornerX + (cornerX - label.x) / 2, cornerY + (cornerY - label.y) / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect(sizeBox).toHaveValue('54')
+  await expect.poll(() => fontSizeOf(studentLabel), { timeout: 10_000 }).toBe(54)
+  // The handle followed the corner out.
+  const grown = (await page.locator('.board-text').boundingBox())!
+  const moved = (await handle.boundingBox())!
+  expect(Math.abs(moved.x + moved.width / 2 - (grown.x + grown.width))).toBeLessThan(3)
+  await shot(page, 'label-resized')
+
+  // The style buttons act on the selected label as a whole.
+  await page.getByRole('button', { name: 'Bold' }).click()
+  await expect
+    .poll(async () => (await labelSpans(student)).every((span) => span.b), { timeout: 10_000 })
+    .toBe(true)
+  await page.keyboard.press('Escape')
+
+  // A function at a size set before typing it. The editor stays open while
+  // the size box is used, and Enter there hands the caret back.
+  await page.keyboard.press('4')
+  await page.mouse.click(...at(260, 420))
+  const field = page.locator('math-field')
+  await expect(field).toBeFocused()
+  await sizeBox.click()
+  await sizeBox.fill('40')
+  await sizeBox.press('Enter')
+  await expect(field).toBeFocused()
+  await page.keyboard.type('x^2')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type('+1')
+  await page.keyboard.press('Enter')
+  const studentMath = student.locator('.board-math')
+  await expect(studentMath.locator('.katex')).toHaveCount(1, { timeout: 10_000 })
+  expect(await fontSizeOf(studentMath)).toBe(40)
+  // The next function starts at that size too, on this device.
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('practiceroom:text-sizes') ?? '{}')),
+  ).toMatchObject({ math: 40 })
+
+  // A function's corner scales it like a label's.
+  await page.keyboard.press('2')
+  await page.locator('.board-math').click()
+  await expect(sizeBox).toHaveValue('40')
+  await page.getByRole('button', { name: 'Smaller' }).click()
+  await expect.poll(() => fontSizeOf(studentMath), { timeout: 10_000 }).toBe(36)
+  // Functions have no word styles.
+  await expect(page.getByRole('button', { name: 'Bold' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // The "?" at the top right opens the guide, which keeps a function editor
+  // open while it is read. Every shortcut it lists works as listed.
+  await page.keyboard.press('4')
+  await page.mouse.click(...at(560, 560))
+  await expect(field).toBeFocused()
+  await page.getByRole('button', { name: 'Function shortcuts' }).click()
+  const guide = page.getByRole('dialog', { name: 'Function shortcuts' })
+  await expect(guide).toBeVisible()
+  await expect(field).toBeFocused()
+  await shot(page, 'function-guide')
+  const entries = MATH_GUIDE.flatMap((section) => section.entries)
+  await expect(guide.locator('.board-guide-row[data-keys]')).toHaveCount(entries.length)
+  const wrong: string[] = []
+  for (const entry of entries) {
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.type(`${entry.before ?? ''}${entry.keys}`)
+    const latex = await field.evaluate((element) => (element as unknown as { getValue: (f: string) => string }).getValue('latex'))
+    if (!latex.includes(entry.expect)) wrong.push(`${entry.keys} gave ${latex}`)
+  }
+  expect(wrong).toEqual([])
+  // The keys for moving around do what the guide says too.
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('/1')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('2')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.type('(x')
+  const moves = await field.evaluate((element) => (element as unknown as { getValue: (f: string) => string }).getValue('latex'))
+  // MathLive writes a one-digit fraction without braces: \frac12.
+  expect(moves).toMatch(/^\\frac\{?1\}?\{?2\}?\\left\(x\\right\)$/)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.board-math')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Close the guide' }).click()
+  await expect(guide).toBeHidden()
+
+  // A box around the label sends it to Claude drawn as typed text and
+  // counted. The request is caught here, so nothing is billed.
+  const sent: { labelCount?: number; image?: string } = {}
+  await page.route('**/api/actions/checkRegion', async (route) => {
+    Object.assign(sent, route.request().postDataJSON())
+    await route.fulfill({ json: { success: false, error: 'Not graded in this test.' } })
+  })
+  await page.keyboard.press('8')
+  const placed = (await page.locator('.board-text').boundingBox())!
+  await page.mouse.move(placed.x - 20, placed.y - 20)
+  await page.mouse.down()
+  await page.mouse.move(placed.x + placed.width + 20, placed.y + placed.height + 20, { steps: 4 })
+  await page.mouse.up()
+  await page.getByRole('button', { name: 'Check', exact: true }).click()
+  await expect.poll(() => sent.labelCount, { timeout: 10_000 }).toBe(1)
+  const inked = await page.evaluate(async (url) => {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.naturalWidth
+    canvas.height = image.naturalHeight
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(image, 0, 0)
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    let dark = 0
+    for (let i = 0; i < data.length; i += 4) if (data[i] < 90 && data[i + 1] < 90 && data[i + 2] < 90) dark++
+    return dark / (data.length / 4)
+  }, sent.image!)
+  expect(inked).toBeGreaterThan(0.01)
 
   await studentContext.close()
 })
@@ -1187,18 +1401,27 @@ test('the board exports as a PNG and as a PDF, with everything on it', async ({ 
 
   // Pen ink in red, highlighter over it, and typed math.
   const box = await boardBox(page)
-  await page.keyboard.press('4')
+  await page.keyboard.press('5')
   await page.getByRole('button', { name: 'Red', exact: true }).click()
   await drawLine(page, box.x + 140, box.y + 430, box.x + 420, box.y + 430)
-  await page.keyboard.press('5')
+  await page.keyboard.press('6')
   await drawLine(page, box.x + 140, box.y + 440, box.x + 420, box.y + 440)
   const studentBox = await boardBox(student)
-  await student.keyboard.press('3')
+  await student.keyboard.press('4')
   await student.mouse.click(studentBox.x + 180, studentBox.y + 520)
   await expect(student.locator('math-field')).toBeFocused()
   await student.keyboard.type('x=1/2')
   await student.keyboard.press('Enter')
   await expect(page.locator('.board-math .mfrac')).toHaveCount(1, { timeout: 10_000 })
+  // And a label with a bold, underlined answer in it.
+  await page.keyboard.press('3')
+  await page.mouse.click(box.x + 520, box.y + 520)
+  await page.keyboard.type('Answer: ')
+  await page.keyboard.press('ControlOrMeta+b')
+  await page.keyboard.press('ControlOrMeta+u')
+  await page.keyboard.type('x = 1/2')
+  await page.keyboard.press('Enter')
+  await expect(student.locator('.board-text span')).toHaveCount(2, { timeout: 10_000 })
   // A selection is part of the screen, not the board; it must not show in the file.
   await page.keyboard.press('2')
   await page.locator('.board-math').click()
@@ -1443,7 +1666,7 @@ test('the tutor creates a question and Claude grades the boxed region', async ({
   // The student types a wrong answer just under the question card.
   const card = await student.locator('.board-question').boundingBox()
   if (!card) throw new Error('question card is not laid out')
-  await student.keyboard.press('3')
+  await student.keyboard.press('4')
   await student.mouse.click(card.x + 40, card.y + card.height + 60)
   await expect(student.locator('math-field')).toBeFocused()
   await student.keyboard.type('x=5')

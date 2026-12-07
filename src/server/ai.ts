@@ -352,6 +352,7 @@ const GRADING_SYSTEM = [
   '',
   'You receive:',
   '- An image of the region. Pen and highlighter strokes appear as drawn: this is handwriting, usually the student working a problem or writing an answer.',
+  '- Typed text labels (plain words in a regular font, sometimes bold, italic, underlined or struck through) appear in the image as typed text. They are not handwriting; a struck-through word is one the writer crossed out.',
   '- Typed math entries do not appear as rendered math in the image. Each shows as a small box labelled [T1], [T2], ... where it sits on the board, and its LaTeX is listed in the text below.',
   '- Question cards show as boxes labelled [Q1], [Q2], ... and their full text is listed below, with the tutor\'s private answer key when one exists.',
   '- Pictures the tutor placed on the board (a photo or screenshot of a problem, often from homework) appear in the image exactly as they are, with any writing over them. A problem shown in a picture is a question to grade like any other: read it from the picture. It has no answer key.',
@@ -385,6 +386,7 @@ export function gradingRequest(input: {
   imageBase64: string
   imageType: RegionImageType
   imageCount: number
+  labelCount: number
   width: number
   height: number
   questions: RegionQuestion[]
@@ -395,6 +397,7 @@ export function gradingRequest(input: {
     `Region image size: ${input.width} x ${input.height} px.`,
     `Handwritten strokes in the region: ${input.strokeCount}.`,
     `Pictures in the region: ${input.imageCount}.`,
+    `Typed text labels in the region: ${input.labelCount}.`,
     '',
   ]
 

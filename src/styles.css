@@ -290,7 +290,7 @@
 .board.tool-pan { cursor: grab; }
 .board.tool-pan:active { cursor: grabbing; }
 .board.tool-select { cursor: default; }
-.board.tool-type { cursor: text; }
+.board.tool-text, .board.tool-math { cursor: text; }
 .board.tool-pen, .board.tool-highlighter, .board.tool-region { cursor: crosshair; }
 /* The eraser's outline is the cursor; the controls keep an ordinary one. */
 .board.tool-eraser { cursor: none; }
@@ -317,8 +317,21 @@
   white-space: nowrap;
   line-height: 1.2;
 }
-.board.tool-select .board-math:hover, .board.tool-type .board-math:hover { border-color: rgba(15, 107, 92, 0.35); }
-.board-math.is-selected { border-color: var(--color-primary); background: rgba(15, 107, 92, 0.06); }
+/* A text label. Its lines break only where the writer pressed Shift+Enter.
+   Padding, border and line height match the editor, so nothing moves when
+   a label is opened or placed. */
+.board-text, .board-text-editor {
+  position: absolute;
+  padding: 3px 7px;
+  border: 1.5px solid transparent;
+  border-radius: 6px;
+  white-space: pre;
+  line-height: 1.25;
+  color: #16161a;
+}
+.board.tool-select .board-math:hover, .board.tool-text .board-math:hover, .board.tool-math .board-math:hover,
+.board.tool-select .board-text:hover, .board.tool-text .board-text:hover, .board.tool-math .board-text:hover { border-color: rgba(15, 107, 92, 0.35); }
+.board-math.is-selected, .board-text.is-selected { border-color: var(--color-primary); background: rgba(15, 107, 92, 0.06); }
 
 .board-question {
   position: absolute;
@@ -351,6 +364,59 @@
 }
 .board-math-editor math-field::part(virtual-keyboard-toggle),
 .board-math-editor math-field::part(menu-toggle) { display: none; }
+.board-text-editor {
+  position: static;
+  display: inline-block;
+  min-width: 56px;
+  min-height: calc(1.25em + 9px);
+  border: 1.5px dashed var(--color-primary);
+  background: #ffffff;
+  outline: none;
+  cursor: text;
+  caret-color: var(--color-primary);
+  /* The board turns selection off; a label being typed needs it back. */
+  user-select: text;
+  -webkit-user-select: text;
+}
+.board-text-editor ::selection { background: rgba(15, 107, 92, 0.2); }
+
+/* The function tool's icon: f(x), set like maths. */
+.board-tool-fx { font-family: KaTeX_Math, 'Times New Roman', serif; font-style: italic; font-size: 15px; line-height: 1; letter-spacing: -0.02em; }
+
+/* Size box and style buttons for labels and functions, beside the toolbar. */
+.board-format { gap: 6px; padding: 9px 6px; }
+.board-format-size { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #7a7f87; }
+.board-format-size input { width: 40px; height: 28px; border: 1px solid #d9d6cc; border-radius: 6px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; color: #16161a; background: #ffffff; }
+.board-format-size input:focus { outline: 2px solid var(--color-primary); outline-offset: 1px; border-color: transparent; }
+.board-format-steps { display: flex; gap: 2px; }
+.board-format-steps button { width: 19px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: #3a3c42; }
+.board-format-steps button:hover { background: #ebe9e2; }
+.board-format-style { width: 32px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: #3a3c42; }
+.board-format-style:hover { background: #ebe9e2; }
+.board-format-style.is-active { background: var(--color-primary); color: #ffffff; }
+.board-format-steps button:focus-visible, .board-format-style:focus-visible, .board-help:focus-visible, .board-guide-close:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* The "?" at the top right, and the guide to function shortcuts it opens. */
+.board-help { position: absolute; right: 12px; top: 12px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #ffffff; border: 1px solid #d9d6cc; box-shadow: 0 2px 8px rgba(27, 28, 31, 0.08); color: #3a3c42; z-index: 7; }
+.board-help:hover { background: #ebe9e2; }
+.board-help.is-active { background: var(--color-primary); border-color: var(--color-primary); color: #ffffff; }
+.board-guide { position: absolute; right: 12px; top: 54px; width: 330px; max-width: calc(100% - 24px); max-height: calc(100% - 120px); display: flex; flex-direction: column; background: #ffffff; border: 1px solid #d9d6cc; border-radius: 10px; box-shadow: 0 8px 28px rgba(27, 28, 31, 0.16); z-index: 8; outline: none; }
+.board-guide-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 12px 12px 10px 14px; border-bottom: 1px solid #ebe9e2; }
+.board-guide-title { font-size: 14px; font-weight: 650; }
+.board-guide-sub { font-size: 12px; color: #5d6067; margin-top: 2px; }
+.board-guide-close { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: #5d6067; flex: none; }
+.board-guide-close:hover { background: #ebe9e2; color: #16161a; }
+.board-guide-body { overflow-y: auto; padding: 4px 14px 14px; overscroll-behavior: contain; }
+.board-guide h3 { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-primary); margin: 12px 0 4px; }
+.board-guide dl { display: grid; gap: 1px; }
+.board-guide-row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.board-guide-row + .board-guide-row { border-top: 1px solid #f3f1ec; }
+.board-guide-row dt { flex: none; width: 82px; display: flex; align-items: center; gap: 2px; }
+.board-guide-row dd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.board-guide kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #f1efe8; border: 1px solid #e3e0d7; padding: 1px 5px; border-radius: 4px; white-space: nowrap; }
+.board-guide-before { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #9a9ea6; }
+.board-guide-shows { flex: none; min-width: 64px; font-size: 15px; white-space: nowrap; }
+.board-guide-name { font-size: 12px; color: #7a7f87; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .board-marquee { position: absolute; border: 1px solid var(--color-primary); background: rgba(15, 107, 92, 0.08); pointer-events: none; }
 

@@ -120,7 +120,7 @@ describe('finger and pen on one device', () => {
   it('lets a finger draw until a pen has been used', () => {
     const fresh = readTouchMode(null)
     expect(fresh).toEqual({ penSeen: false, fingerDraws: true })
-    for (const tool of ['pen', 'highlighter', 'eraser', 'select', 'type'] as const) {
+    for (const tool of ['pen', 'highlighter', 'eraser', 'select', 'text', 'math'] as const) {
       expect(fingerMovesBoard(fresh, tool)).toBe(false)
     }
   })
@@ -130,9 +130,10 @@ describe('finger and pen on one device', () => {
     expect(fingerMovesBoard(withPen, 'pen')).toBe(true)
     expect(fingerMovesBoard(withPen, 'highlighter')).toBe(true)
     expect(fingerMovesBoard(withPen, 'eraser')).toBe(true)
-    // A finger can still select, place typed math and box a region.
+    // A finger can still select, place a label or a function, and box a region.
     expect(fingerMovesBoard(withPen, 'select')).toBe(false)
-    expect(fingerMovesBoard(withPen, 'type')).toBe(false)
+    expect(fingerMovesBoard(withPen, 'text')).toBe(false)
+    expect(fingerMovesBoard(withPen, 'math')).toBe(false)
     expect(fingerMovesBoard(withPen, 'region')).toBe(false)
   })
 
@@ -227,7 +228,7 @@ describe('who may move or remove a shape', () => {
   const maya = { userId: 'guest-maya', isTutor: false }
 
   it('lets the tutor change anything', () => {
-    for (const type of ['stroke', 'math', 'question', 'image']) {
+    for (const type of ['stroke', 'text', 'math', 'question', 'image']) {
       expect(mayChange(shape(type, 'guest-maya'), tutor), type).toBe(true)
       expect(mayChange(shape(type, 'tutor'), tutor), type).toBe(true)
     }
@@ -241,9 +242,10 @@ describe('who may move or remove a shape', () => {
     expect(mayChange(shape('image', ''), { userId: '', isTutor: false })).toBe(false)
   })
 
-  it('keeps question cards with the tutor and leaves ink and typed math shared', () => {
+  it('keeps question cards with the tutor and leaves ink, labels and functions shared', () => {
     expect(mayChange(shape('question', 'tutor'), maya)).toBe(false)
     expect(mayChange(shape('stroke', 'tutor'), maya)).toBe(true)
+    expect(mayChange(shape('text', 'tutor'), maya)).toBe(true)
     expect(mayChange(shape('math', 'guest-noor'), maya)).toBe(true)
   })
 })

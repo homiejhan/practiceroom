@@ -29,8 +29,14 @@ explanation to the room chat.
   and remove the pictures they added; the tutor can do that to any of them.
 - **Stylus hardware**: a pen's eraser end erases ink and its side button selects, under whichever
   tool is active. Flip the pen back over and it carries on with that tool.
-- **Math typing that behaves like Desmos**: `/` makes a fraction, `^` an exponent, `sqrt` a
-  radical, `pi` a π. Entries are stored as LaTeX.
+- **Text labels** (the T tool): words in any size, with bold, italic, underline and
+  strikethrough. Select a word and press a style button or ⌘/Ctrl B, I, U, or Shift X to style just
+  that word; with nothing selected, a button styles the whole label. Shift+Enter starts a new line.
+- **Functions** (the f(x) tool) that type like Desmos: `/` makes a fraction, `^` an exponent,
+  `sqrt` a radical, `pi` a π. Entries are stored as LaTeX. The ? at the top right of the board
+  lists every keyword shortcut.
+- **Font sizes**: type a size into the size box, step it with − and +, or drag the corner of a
+  selected label or function. New ones start at the last size chosen on that device.
 - **Live cursors with names**, for everyone in the room.
 - **Questions on demand** (tutor only): describe a problem in words, or pick subject → unit →
   topic → question type and Claude writes a new problem of that type with different numbers. The
@@ -52,7 +58,7 @@ explanation to the room chat.
 
 | Need | DeepSpace primitive | Where |
 | --- | --- | --- |
-| Board content (ink, typed math, question cards) | `CanvasRoom` via `useCanvas`, one per room | `src/board/Board.tsx` |
+| Board content (ink, labels, functions, question cards, pictures) | `CanvasRoom` via `useCanvas`, one per room | `src/board/Board.tsx` |
 | Cursors and the tutor's check box | `PresenceRoom` via `usePresenceRoom`, one per room | `src/board/Board.tsx` |
 | Rooms, answer keys, question-type cache, spend counter | `RecordRoom` collections with RBAC, app scope | `src/schemas/practice-schemas.ts` |
 | Room chat | `RecordRoom`, one scope per room (`room:<id>`) | `src/components/room/RoomChat.tsx` |
@@ -97,7 +103,8 @@ browser edits fails the signature check.
   and a student should not be able to use up the tutor's allowance. Shape data is written by anyone in
   the room, so a picture is only ever shown if its address is one of this app's own files
   (`boardImageSrc` in `src/board/types.ts`); a crafted shape cannot make other people's browsers
-  fetch an outside URL.
+  fetch an outside URL. For the same reason a label is stored as plain runs of text and four
+style flags (`src/board/text.ts`), never as markup, and is drawn from them as text.
 
 ### How a check works
 
@@ -105,8 +112,9 @@ The tutor's browser turns the boxed rectangle into two things (`src/board/render
 an image of the ink, and the typed entries and question cards inside the box as data. Ink has to
 be an image because handwriting can only be read from pixels. A picture the tutor placed is drawn
 into that image under the ink, so a photographed problem and the answer written on it are graded
-together. Typed math is sent as its exact LaTeX
-and appears in the image only as a labelled placeholder, which is more reliable than asking a
+together. Labels are plain words, so they are drawn into the image too, in their styles. Typed
+functions are sent as their exact LaTeX
+and appear in the image only as a labelled placeholder, which is more reliable than asking a
 vision model to re-read rendered math. The worker attaches the private answer keys, calls Claude,
 and posts the result to the room chat.
 
@@ -194,14 +202,19 @@ and checks that the tutor sees it, that the student can move their own but not t
 that the tutor can remove the student's. Another uses real touch and pen input to check that a finger draws until a pen is used, then
 moves the board, and that the switch and the reload both keep the choice. Another draws a wobbly
 line, rests, and checks that it straightens for both people while a curve
-and a quick line do not. A fifth fills a board with a picture, a question card, ink, highlighter and typed math, exports it
+and a quick line do not. Another types a label, styles one word with a shortcut and one with a
+button, strikes a word on a second line, underlines the whole label, and checks that the student
+sees every word in the right styles; then it sets sizes by typing, by the − button and by dragging
+a corner, opens the shortcut guide and types every shortcut it lists to check it works, and
+confirms a grading capture draws the label. A fifth fills a board with a picture, a question card, ink, highlighter, a function and a label, exports it
 as a PNG and as a PDF, and checks each downloaded file for all of it. A sixth posts a graph, a
 figure and a table as a chat message and checks that both screens draw them. The opt-in tests create a question both ways,
 grade a boxed wrong answer, use the tutor's private chat, make a worksheet PDF and open it without
 an account, send a recap to the mail provider's test inbox, and ask Claude for a geometry question
 and a table-and-graph question to confirm it writes blocks the app can draw.
 `src/visuals/visuals.test.ts` unit-tests the expression parser, graphs, figures and TikZ output;
-`src/server/worksheet.test.ts` the Markdown-to-LaTeX conversion.
+`src/server/worksheet.test.ts` the Markdown-to-LaTeX conversion; `src/board/text.test.ts` how
+labels are read, styled and sized.
 
 ## Tradeoffs and limits
 
@@ -224,7 +237,7 @@ and a table-and-graph question to confirm it writes blocks the app can draw.
   are stored at the app owner's cost, which is what that allowance is for.
 - **An export is a picture of the board.** The PDF is one page holding that picture, so its text
   cannot be selected, and a very large board is scaled down to stay inside the browser's limit on
-  image size. Ink and pictures are drawn directly; typed math and question cards go through an
+  image size. Ink and pictures are drawn directly; labels, functions and question cards go through an
   HTML-to-image step, which is the part most likely to differ between browsers.
 - **A finger draws until a pen is used.** There is no way to tell a palm from a finger, so before
   the first pen stroke on a device a resting hand can still leave a mark. After it, a finger moves
@@ -233,7 +246,12 @@ and a table-and-graph question to confirm it writes blocks the app can draw.
 - **Pen controls are the ones a browser can see.** The eraser end and the side button arrive as
   Pointer Events (`src/board/penInput.ts`). A Surface pen's top-button click and an Apple Pencil's
   double-tap go to the operating system, not to web pages. The eraser removes whole strokes, and
-  only ink: typed math and question cards are removed with Select and Delete.
+  only ink: labels, functions and question cards are removed with Select and Delete.
+- **Label styles use the browser's editing.** Typing, selecting and the shortcuts are the
+  browser's own; applying a style to selected words is done by the app on the stored runs, because
+  Chrome's own underline command drops an existing strikethrough. Styles apply to any words in a
+  label, but a size applies to the whole label, and its lines break only where Shift+Enter was
+  pressed.
 - **Edits are last-write-wins per shape**, which is how `CanvasRoom` merges. Two people dragging
   the same stroke at once will see one of them win.
 - **Grading depends on reading handwriting from an image.** Typed answers are exact; messy ink can

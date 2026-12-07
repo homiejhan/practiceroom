@@ -323,7 +323,8 @@ export const actions: Record<string, ActionHandler<Env>> = {
     const rawTyped = Array.isArray(params.typed) ? params.typed.slice(0, 60) : []
     const strokeCount = asCoordinate(params.strokeCount)
     const imageCount = asCoordinate(params.imageCount)
-    if (!rawQuestions.length && !rawTyped.length && strokeCount <= 0 && imageCount <= 0) {
+    const labelCount = asCoordinate(params.labelCount)
+    if (!rawQuestions.length && !rawTyped.length && strokeCount <= 0 && imageCount <= 0 && labelCount <= 0) {
       return fail('There is nothing inside that box to check.')
     }
 
@@ -374,6 +375,7 @@ export const actions: Record<string, ActionHandler<Env>> = {
         imageBase64: image.slice(imageHeader[0].length),
         imageType: imageHeader[1] as RegionImageType,
         imageCount,
+        labelCount,
         width: asCoordinate(params.width),
         height: asCoordinate(params.height),
         questions,

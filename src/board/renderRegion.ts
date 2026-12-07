@@ -6,14 +6,19 @@
  * Ink is drawn for real, because handwriting can only be read from pixels. A
  * picture the tutor placed (a photo of a homework problem, say) is drawn too,
  * under the ink, exactly as it sits on the board.
- * Typed math and question cards are not rasterized: each becomes a labelled
- * placeholder box in the image and its exact LaTeX/text travels as data, which
- * is more reliable than asking a vision model to re-read rendered math.
+ * Typed functions and question cards are not rasterized: each becomes a
+ * labelled placeholder box in the image and its exact LaTeX/text travels as
+ * data, which is more reliable than asking a vision model to re-read rendered
+ * math. Text labels are plain words, so they are simply drawn in, in their
+ * styles, where they sit.
  */
 
+import { runLines } from './text'
 import {
   HIGHLIGHTER_OPACITY,
   boardImageSrc,
+  itemFontSize,
+  labelRuns,
   mathProps,
   questionProps,
   rectsOverlap,
@@ -30,12 +35,43 @@ export interface RegionCapture {
   strokeCount: number
   /** Pictures drawn into the image. */
   imageCount: number
+  /** Text labels drawn into the image. */
+  labelCount: number
   questions: Array<{ questionId: string; text: string; x: number; y: number }>
   typed: Array<{ latex: string; x: number; y: number }>
 }
 
 const MAX_SIDE = 1400
 const MAX_SCALE = 2
+/** A label's padding and line height, as in .board-text (in board units and ems). */
+const LABEL_PAD_X = 8.5
+const LABEL_PAD_Y = 4.5
+const LABEL_LINE_HEIGHT = 1.25
+
+/** Draw a text label's words, in their styles, with its top-left at `box`. */
+function drawLabel(ctx: CanvasRenderingContext2D, shape: Shape, box: Rect, scale: number): void {
+  const size = itemFontSize(shape) * scale
+  const lineHeight = size * LABEL_LINE_HEIGHT
+  const family = getComputedStyle(document.body).fontFamily || 'sans-serif'
+  ctx.save()
+  ctx.fillStyle = '#16161a'
+  ctx.textBaseline = 'alphabetic'
+  runLines(labelRuns(shape)).forEach((line, index) => {
+    // The baseline sits about where CSS puts it in a line box this tall.
+    const baseline = box.y + LABEL_PAD_Y * scale + index * lineHeight + (lineHeight + size * 0.7) / 2
+    let x = box.x + LABEL_PAD_X * scale
+    for (const run of line) {
+      ctx.font = `${run.i ? 'italic ' : ''}${run.b ? 700 : 400} ${size}px ${family}`
+      ctx.fillText(run.t, x, baseline)
+      const width = ctx.measureText(run.t).width
+      const thickness = Math.max(1, size / 16)
+      if (run.u) ctx.fillRect(x, baseline + size * 0.12, width, thickness)
+      if (run.s) ctx.fillRect(x, baseline - size * 0.3, width, thickness)
+      x += width
+    }
+  })
+  ctx.restore()
+}
 
 function drawTag(ctx: CanvasRenderingContext2D, label: string, box: Rect, color: string): void {
   ctx.save()
@@ -96,6 +132,7 @@ export function captureRegion(
     height,
     strokeCount: 0,
     imageCount: 0,
+    labelCount: 0,
     questions: [],
     typed: [],
   }
@@ -144,6 +181,10 @@ export function captureRegion(
       if (!latex) continue
       capture.typed.push({ latex, x: Math.round(box.x), y: Math.round(box.y) })
       drawTag(ctx, `T${capture.typed.length}`, box, '#2563eb')
+    } else if (shape.type === 'text') {
+      if (!labelRuns(shape).length) continue
+      drawLabel(ctx, shape, box, scale)
+      capture.labelCount += 1
     } else if (shape.type === 'question') {
       const { qid, text } = questionProps(shape)
       capture.questions.push({

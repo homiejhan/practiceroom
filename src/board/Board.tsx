@@ -1,11 +1,12 @@
 /**
  * The shared whiteboard.
  *
- * Shapes (ink strokes, typed math, question cards, pictures) live in the
- * room's CanvasRoom through `useCanvas`; cursors and the tutor's check box
- * travel through the room's PresenceRoom through `usePresenceRoom`. This
- * component adds the tools on top: pan, select, type, pen, highlighter,
- * eraser, pictures, and (tutor only) the region box that Claude grades.
+ * Shapes (ink strokes, text labels, typed functions, question cards,
+ * pictures) live in the room's CanvasRoom through `useCanvas`; cursors and the
+ * tutor's check box travel through the room's PresenceRoom through
+ * `usePresenceRoom`. This component adds the tools on top: pan, select, text,
+ * function, pen, highlighter, eraser, pictures, and (tutor only) the region
+ * box that Claude grades.
  *
  * A stylus's hardware controls work under any tool (see `penInput.ts`): its
  * eraser end erases ink and its side button selects, each for one gesture.
@@ -31,12 +32,14 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
 import { getUserColor, useCanvas, usePresenceRoom } from 'deepspace'
 import {
+  CircleHelp,
   Eraser,
   Hand,
   Highlighter,
@@ -70,14 +73,36 @@ import { renderLatex } from './math'
 import { penBind } from './penInput'
 import { captureRegion, type RegionCapture } from './renderRegion'
 import {
+  TEXT_STYLES,
+  draggedFontSize,
+  hasStyle,
+  readRuns,
+  readTextSizes,
+  sameRuns,
+  setStyle,
+  type StyleFlags,
+  type TextRun,
+  type TextSizes,
+  type TextStyle,
+} from './text'
+import { MathGuide, TextFormatBar } from './TextControls'
+import {
+  TextEditor,
+  type EditorHandle,
+  type TextCommit,
+  type TextEditorHandle,
+} from './TextEditor'
+import {
   HIGHLIGHTER_COLORS,
   HIGHLIGHTER_OPACITY,
-  MATH_FONT_SIZE,
   PEN_COLORS,
   QUESTION_CARD_WIDTH,
   WIDTHS,
   boardImageSrc,
   fingerMovesBoard,
+  isTyped,
+  itemFontSize,
+  labelRuns,
   mathProps,
   mayChange,
   pinchView,
@@ -150,12 +175,18 @@ interface Patch {
   props?: Record<string, unknown>
 }
 
+/** An open editor: a label (`text`) or a function (`math`), new or being changed. */
 interface EditorState {
   key: number
+  kind: 'text' | 'math'
+  /** The shape being changed, or null for a new one. */
   id: string | null
   x: number
   y: number
   latex: string
+  runs: TextRun[]
+  /** Font size while editing; the size box changes it. */
+  size: number
 }
 
 type Gesture =
@@ -185,6 +216,11 @@ type Gesture =
   | { kind: 'pinch'; ids: [number, number]; mid: Point; distance: number; view: View }
   /** Dragging a picture's corner. Sizes are the picture's when the drag began. */
   | { kind: 'resize'; id: string; startX: number; startY: number; width: number; height: number }
+  /**
+   * Dragging the corner of a label or function, which scales its font.
+   * `origin` and `corner` are its top-left and bottom-right when the drag began.
+   */
+  | { kind: 'size'; id: string; origin: Point; corner: Point; size: number }
 
 const MIN_ZOOM = 0.25
 const MAX_ZOOM = 4
@@ -194,6 +230,8 @@ const QUESTION_GAP = 280
 const WIDTHS_KEY = 'practiceroom:widths'
 /** Whether a pen has been used on this device, and what a finger does if so. */
 const TOUCH_KEY = 'practiceroom:touch'
+/** The sizes new labels and functions start at, on this device. */
+const TEXT_SIZES_KEY = 'practiceroom:text-sizes'
 /** How far a finger travels (screen pixels) before it starts moving the board on a pen device. */
 const FINGER_PAN_SLOP = 10
 /** How long the note about fingers moving the board stays up after a pen is first used. */
@@ -230,11 +268,30 @@ const isTypingTarget = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   !!target.closest('input, textarea, select, [contenteditable="true"], math-field')
 
-/** World-space size of a math entry: measured at commit time, kept in props. */
-function mathRect(shape: Shape): Rect {
-  const props = shape.props as { w?: number; h?: number }
-  return { x: shape.x, y: shape.y, w: props.w ?? shape.width, h: props.h ?? shape.height }
+/** World-space size of a label or function: measured when it was placed, kept in props. */
+function itemRect(shape: Shape): Rect {
+  const props = shape.props as { w?: unknown; h?: unknown }
+  return {
+    x: shape.x,
+    y: shape.y,
+    w: typeof props.w === 'number' ? props.w : shape.width,
+    h: typeof props.h === 'number' ? props.h : shape.height,
+  }
 }
+
+/** Inline styles for one run of a label. */
+function runStyle(run: TextRun): React.CSSProperties | undefined {
+  const lines = [run.u && 'underline', run.s && 'line-through'].filter(Boolean).join(' ')
+  if (!run.b && !run.i && !lines) return undefined
+  return {
+    fontWeight: run.b ? 700 : undefined,
+    fontStyle: run.i ? 'italic' : undefined,
+    textDecorationLine: lines || undefined,
+  }
+}
+
+/** Keep focus (and an editor's selection) where it is when a board control is pressed. */
+const keepFocus = (event: React.PointerEvent | React.MouseEvent) => event.preventDefault()
 
 // ---------------------------------------------------------------------------
 // Layers. Memoized so a moving cursor or an in-progress stroke does not
@@ -361,11 +418,34 @@ const ItemLayer = memo(function ItemLayer({
               style={{
                 left: shape.x,
                 top: shape.y,
-                fontSize: MATH_FONT_SIZE,
+                fontSize: itemFontSize(shape),
                 pointerEvents: hittable ? 'auto' : 'none',
               }}
-              dangerouslySetInnerHTML={{ __html: renderLatex(mathProps(shape).latex) }}
+              dangerouslySetInnerHTML={{ __html: renderLatex(String(mathProps(shape).latex ?? '')) }}
             />
+          )
+        }
+        if (shape.type === 'text') {
+          if (shape.id === editingId) return null
+          // Drawn from checked runs as React text, never as markup.
+          return (
+            <div
+              key={shape.id}
+              data-shape-id={shape.id}
+              className={cn('board-text', isSelected && 'is-selected')}
+              style={{
+                left: shape.x,
+                top: shape.y,
+                fontSize: itemFontSize(shape),
+                pointerEvents: hittable ? 'auto' : 'none',
+              }}
+            >
+              {labelRuns(shape).map((run, index) => (
+                <span key={index} style={runStyle(run)}>
+                  {run.t}
+                </span>
+              ))}
+            </div>
           )
         }
         if (shape.type === 'question') {
@@ -480,6 +560,29 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   }
   const [highlightColor, setHighlightColor] = useState(HIGHLIGHTER_COLORS[2].value)
 
+  // The sizes new labels and functions start at. Remembered on this device.
+  const [textSizes, setTextSizes] = useState<TextSizes>(() => {
+    try {
+      return readTextSizes(JSON.parse(localStorage.getItem(TEXT_SIZES_KEY) ?? 'null'))
+    } catch {
+      return readTextSizes(null)
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(TEXT_SIZES_KEY, JSON.stringify(textSizes))
+    } catch {
+      // Blocked storage: the sizes last for this visit.
+    }
+  }, [textSizes])
+  /** Styles a new label starts in, chosen with the style buttons before clicking the board. */
+  const [labelStyles, setLabelStyles] = useState<StyleFlags>({})
+  /** Styles at the caret or selection of the open label editor. */
+  const [editorStyles, setEditorStyles] = useState<StyleFlags>({})
+  const [showGuide, setShowGuide] = useState(false)
+  /** A label or function whose corner is being dragged, at the size it would be now. */
+  const [sizing, setSizing] = useState<{ id: string; size: number } | null>(null)
+
   const [pending, setPending] = useState<Shape[]>([])
   const [patches, setPatches] = useState<Map<string, Patch>>(() => new Map())
   const [erased, setErased] = useState<Map<string, Shape>>(() => new Map())
@@ -515,6 +618,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   const cursorPoint = useRef<{ x: number; y: number } | null>(null)
   const lastTap = useRef<{ id: string | null; at: number }>({ id: null, at: 0 })
   const editorKey = useRef(0)
+  const textEditor = useRef<TextEditorHandle>(null)
+  const mathEditor = useRef<EditorHandle>(null)
   const eraserRing = useRef<HTMLDivElement>(null)
   const lastPointerType = useRef('')
   // Read by pointer handlers that can fire several times before a re-render.
@@ -584,13 +689,14 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   // What is on screen right now: the synced shapes with any drag or resize in
   // progress applied, before it has been sent.
   const visible = useMemo(() => {
-    if (!drag && !resizing) return all
+    if (!drag && !resizing && !sizing) return all
     return all.map((shape) => {
       if (drag?.ids.has(shape.id)) return { ...shape, x: shape.x + drag.dx, y: shape.y + drag.dy }
       if (resizing?.id === shape.id) return { ...shape, width: resizing.width, height: resizing.height }
+      if (sizing?.id === shape.id) return { ...shape, props: { ...shape.props, size: sizing.size } }
       return shape
     })
-  }, [all, drag, resizing])
+  }, [all, drag, resizing, sizing])
 
   const penStrokes = useMemo(
     () => visible.filter((s) => s.type === 'stroke' && !strokeProps(s).hl),
@@ -682,7 +788,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         const zoom = viewRef.current.zoom
         return { x: topLeft.x, y: topLeft.y, w: box.width / zoom, h: box.height / zoom }
       }
-      return shape.type === 'math' ? mathRect(shape) : shapeRect(shape)
+      return isTyped(shape) ? itemRect(shape) : shapeRect(shape)
     },
     [toWorld],
   )
@@ -773,7 +879,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     [addLocal, measure, pictureOf, setView],
   )
 
-  // --- Editing math --------------------------------------------------------
+  // --- Editing labels and functions -----------------------------------------
 
   const editorRef = useRef(editor)
   editorRef.current = editor
@@ -781,23 +887,71 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   const openEditor = useCallback((next: Omit<EditorState, 'key'>) => {
     editorKey.current += 1
     setSelection(new Set())
+    setEditorStyles({})
     setEditor({ ...next, key: editorKey.current })
   }, [])
 
-  const commitEditor = useCallback(
+  /** Open the editor for a label or function already on the board. */
+  const editShape = useCallback(
+    (shape: Shape) => {
+      const kind = shape.type === 'text' ? 'text' : 'math'
+      openEditor({
+        kind,
+        id: shape.id,
+        x: shape.x,
+        y: shape.y,
+        latex: kind === 'math' ? String(mathProps(shape).latex ?? '') : '',
+        runs: kind === 'text' ? labelRuns(shape) : [],
+        size: itemFontSize(shape),
+      })
+    },
+    [openEditor],
+  )
+
+  /** The open editor, either kind. */
+  const openEditorHandle = (): EditorHandle | null => textEditor.current ?? mathEditor.current
+
+  /** Place whatever is being typed, as if Enter had been pressed. */
+  const finishEditing = () => {
+    if (!editorRef.current) return
+    // A size typed into the size box but not yet entered counts.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.closest('[data-editor-keep]')) active.blur()
+    openEditorHandle()?.commit()
+  }
+
+  /** Change the size of what is being typed. A new one also sets the size the next one starts at. */
+  const setEditorSize = (size: number) => {
+    const current = editorRef.current
+    if (!current) return
+    const next = { ...current, size }
+    // Ahead of the render, so a commit straight after this sees the new size.
+    editorRef.current = next
+    setEditor(next)
+    if (!current.id) setTextSizes((prev) => ({ ...prev, [current.kind === 'text' ? 'label' : 'math']: size }))
+  }
+
+  /** Board units from a measured editor, which is drawn at the board's zoom. */
+  const worldSize = (width: number, height: number) => {
+    const zoom = viewRef.current.zoom
+    return { w: Math.max(12, width / zoom), h: Math.max(12, height / zoom) }
+  }
+
+  const commitMath = useCallback(
     (result: MathCommit) => {
       const current = editorRef.current
       if (!current) return
+      editorRef.current = null
       setEditor(null)
-      const zoom = viewRef.current.zoom
-      const w = Math.max(24, result.width / zoom)
-      const h = Math.max(24, result.height / zoom)
+      const { w, h } = worldSize(result.width, result.height)
+      const size = current.size
       if (current.id) {
+        const shape = allRef.current.find((candidate) => candidate.id === current.id)
         if (!result.latex) {
           deleteShape(current.id)
-        } else if (result.latex !== current.latex) {
+        } else if (result.latex !== current.latex || !shape || itemFontSize(shape) !== size) {
           // Size rides in props so an edit is one update (and one undo step).
-          const props = { latex: result.latex, w, h }
+          const props = { latex: result.latex, size, w, h }
           patchShape(current.id, { props })
           updateShape(current.id, props)
         }
@@ -809,11 +963,63 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
           y: current.y,
           width: w,
           height: h,
-          props: { latex: result.latex, w, h },
+          props: { latex: result.latex, size, w, h },
         })
       }
     },
     [addLocal, deleteShape, patchShape, updateShape],
+  )
+
+  const commitText = useCallback(
+    (result: TextCommit) => {
+      const current = editorRef.current
+      if (!current) return
+      editorRef.current = null
+      setEditor(null)
+      const { w, h } = worldSize(result.width, result.height)
+      const size = current.size
+      // Checked like anyone else's, so what is stored is what others will show.
+      const runs = readRuns(result.runs)
+      if (current.id) {
+        const shape = allRef.current.find((candidate) => candidate.id === current.id)
+        if (!runs.length) {
+          deleteShape(current.id)
+        } else if (!sameRuns(runs, current.runs) || !shape || itemFontSize(shape) !== size) {
+          const props = { runs, size, w, h }
+          patchShape(current.id, { props })
+          updateShape(current.id, props)
+        }
+      } else if (runs.length) {
+        addLocal({
+          id: crypto.randomUUID(),
+          type: 'text',
+          x: current.x,
+          y: current.y,
+          width: w,
+          height: h,
+          props: { runs, size, w, h },
+        })
+      }
+    },
+    [addLocal, deleteShape, patchShape, updateShape],
+  )
+
+  const cancelEditor = useCallback(() => {
+    editorRef.current = null
+    setEditor(null)
+  }, [])
+
+  /** Give a label or function a new font size, scaling its measured box with it. */
+  const resizeItem = useCallback(
+    (shape: Shape, size: number) => {
+      const from = itemFontSize(shape)
+      if (size === from) return
+      const box = itemRect(shape)
+      const props = { size, w: (box.w * size) / from, h: (box.h * size) / from }
+      patchShape(shape.id, { props })
+      updateShape(shape.id, props)
+    },
+    [patchShape, updateShape],
   )
 
   // --- Pointer gestures ----------------------------------------------------
@@ -948,6 +1154,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     else if (active.kind === 'region') setRegion(null)
     else if (active.kind === 'erase') moveEraserRing(null)
     else if (active.kind === 'resize') setResizing(null)
+    else if (active.kind === 'size') setSizing(null)
   }
 
   /**
@@ -994,6 +1201,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     if (event.button === 2 && !bind) return
     if ((event.target as Element).closest('[data-board-ui]')) return
     if (!containerRef.current) return
+    // Touching the board places a label or function that is open, even when
+    // focus had gone to the size box and the editor never saw it leave.
+    finishEditing()
 
     if (event.pointerType === 'touch') {
       // A palm that lands while the pen is writing is not a second finger.
@@ -1037,6 +1247,23 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         startY: world.y,
         width: shape.width,
         height: shape.height,
+      }
+      return
+    }
+
+    // The corner handle of the selected label or function scales its font.
+    const sizeId = target.closest('[data-size-handle]')?.getAttribute('data-size-handle')
+    if (sizeId) {
+      const shape = allRef.current.find((candidate) => candidate.id === sizeId)
+      if (!shape || !canWrite) return
+      const box = measure(shape)
+      capture(event.pointerId)
+      gesture.current = {
+        kind: 'size',
+        id: sizeId,
+        origin: { x: box.x, y: box.y },
+        corner: { x: box.x + box.w, y: box.y + box.h },
+        size: itemFontSize(shape),
       }
       return
     }
@@ -1106,7 +1333,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       return
     }
 
-    if (active === 'type') {
+    if (active === 'text' || active === 'math') {
       gesture.current = { kind: 'type', startX: event.clientX, startY: event.clientY, hitId }
       return
     }
@@ -1117,9 +1344,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       const now = Date.now()
       const isDouble = lastTap.current.id === hit.id && now - lastTap.current.at < DOUBLE_CLICK_MS
       lastTap.current = { id: hit.id, at: now }
-      if (isDouble && hit.type === 'math') {
+      if (isDouble && isTyped(hit)) {
         gesture.current = null
-        openEditor({ id: hit.id, x: hit.x, y: hit.y, latex: mathProps(hit).latex })
+        editShape(hit)
         return
       }
       let next = selection
@@ -1196,6 +1423,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         setResizing({ id: active.id, width, height: (width * active.height) / active.width })
         break
       }
+      case 'size':
+        setSizing({ id: active.id, size: draggedFontSize(active, world) })
+        break
       case 'erase': {
         if (!active.armed) {
           const moved = Math.hypot(event.clientX - active.downX, event.clientY - active.downY)
@@ -1299,6 +1529,12 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         resizeShape(active.id, width, height)
         break
       }
+      case 'size': {
+        setSizing(null)
+        const shape = allRef.current.find((candidate) => candidate.id === active.id)
+        if (shape) resizeItem(shape, draggedFontSize(active, world))
+        break
+      }
       case 'draw':
         window.clearTimeout(holdTimer.current)
         if (active.straight) draft.current = [draft.current[0], draft.current[1], world.x, world.y]
@@ -1344,10 +1580,13 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       case 'type': {
         if (Math.hypot(event.clientX - active.startX, event.clientY - active.startY) > 6) break
         const hit = active.hitId ? allRef.current.find((s) => s.id === active.hitId) : undefined
-        if (hit?.type === 'math') {
-          openEditor({ id: hit.id, x: hit.x, y: hit.y, latex: mathProps(hit).latex })
+        // Clicking a label or function edits it, whichever typing tool is out.
+        if (hit && isTyped(hit)) {
+          editShape(hit)
         } else {
-          openEditor({ id: null, x: world.x, y: world.y - MATH_FONT_SIZE * 0.8, latex: '' })
+          const kind = tool === 'text' ? 'text' : 'math'
+          const size = kind === 'text' ? textSizes.label : textSizes.math
+          openEditor({ kind, id: null, x: world.x, y: world.y - size * 0.8, latex: '', runs: [], size })
         }
         break
       }
@@ -1478,18 +1717,20 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       }
       if (event.key === 'Escape') {
         setSelection(new Set())
+        setShowGuide(false)
         if (!checking) setRegion(null)
         return
       }
       const shortcuts: Record<string, Tool> = {
         '1': 'pan',
         '2': 'select',
-        '3': 'type',
-        '4': 'pen',
-        '5': 'highlighter',
-        '6': 'eraser',
+        '3': 'text',
+        '4': 'math',
+        '5': 'pen',
+        '6': 'highlighter',
+        '7': 'eraser',
       }
-      if (isTutor) shortcuts['7'] = 'region'
+      if (isTutor) shortcuts['8'] = 'region'
       const next = shortcuts[event.key]
       if (next) setTool(next)
     }
@@ -1518,6 +1759,101 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
     if (tool !== 'eraser' && eraserRing.current) delete eraserRing.current.dataset.on
   }, [tool])
 
+  // Changing tools places whatever was being typed, even if focus had gone
+  // to the size box and the editor never saw it leave.
+  useEffect(() => {
+    finishEditing()
+  }, [tool])
+
+  // --- Size and style of labels and functions --------------------------------
+
+  /** The selected labels and functions, which the size box and style buttons change. */
+  const selectedTyped = useMemo(
+    () => (tool === 'select' ? visible.filter((shape) => selection.has(shape.id) && isTyped(shape)) : []),
+    [selection, tool, visible],
+  )
+  const selectedLabels = selectedTyped.filter((shape) => shape.type === 'text')
+
+  /**
+   * What the size box and style buttons act on: the open editor; otherwise the
+   * selected labels and functions; otherwise, with a typing tool out, the
+   * next label or function.
+   */
+  const formatTarget: 'editor' | 'selection' | 'next' | null = editor
+    ? 'editor'
+    : selectedTyped.length
+      ? 'selection'
+      : tool === 'text' || tool === 'math'
+        ? 'next'
+        : null
+  const formatsLabel =
+    formatTarget === 'editor'
+      ? editor?.kind === 'text'
+      : formatTarget === 'selection'
+        ? selectedLabels.length > 0
+        : tool === 'text'
+
+  const shownSize = (() => {
+    if (formatTarget === 'editor') return editor?.size ?? null
+    if (formatTarget === 'selection') {
+      const sizes = new Set(selectedTyped.map(itemFontSize))
+      return sizes.size === 1 ? [...sizes][0] : null
+    }
+    return tool === 'text' ? textSizes.label : textSizes.math
+  })()
+
+  const shownStyles: StyleFlags = (() => {
+    if (formatTarget === 'editor') return editorStyles
+    if (formatTarget === 'selection') {
+      const runs = selectedLabels.map(labelRuns)
+      return Object.fromEntries(TEXT_STYLES.map((style) => [style, runs.every((r) => hasStyle(r, style))]))
+    }
+    return labelStyles
+  })()
+
+  const changeSize = (size: number) => {
+    if (formatTarget === 'editor') setEditorSize(size)
+    else if (formatTarget === 'selection') for (const shape of selectedTyped) resizeItem(shape, size)
+    else if (formatTarget === 'next') {
+      setTextSizes((prev) => ({ ...prev, [tool === 'text' ? 'label' : 'math']: size }))
+    }
+  }
+
+  const toggleStyle = (style: TextStyle) => {
+    if (formatTarget === 'editor') {
+      textEditor.current?.format(style)
+    } else if (formatTarget === 'selection') {
+      // Bold for all of them unless all of them are bold already.
+      const on = !selectedLabels.every((shape) => hasStyle(labelRuns(shape), style))
+      for (const shape of selectedLabels) {
+        const props = { runs: setStyle(labelRuns(shape), style, on) }
+        patchShape(shape.id, { props })
+        updateShape(shape.id, props)
+      }
+    } else {
+      setLabelStyles((prev) => ({ ...prev, [style]: !prev[style] }))
+    }
+  }
+
+  // The corner handle of the one selected label or function. It is placed
+  // from the item as drawn, measured before paint, so it sits on the corner
+  // at any font size and follows a corner drag.
+  const [onlySelected] = selection.size === 1 ? [...selection] : []
+  const sizable =
+    tool === 'select' && !spaceHeld && !editor && canWrite
+      ? selectedTyped.find((shape) => shape.id === onlySelected)
+      : undefined
+  const [sizeHandle, setSizeHandle] = useState<Point | null>(null)
+  useLayoutEffect(() => {
+    const box = sizable ? measure(sizable) : null
+    const next = box ? { x: box.x + box.w, y: box.y + box.h } : null
+    setSizeHandle((prev) =>
+      prev === next || (prev && next && Math.abs(prev.x - next.x) < 0.01 && Math.abs(prev.y - next.y) < 0.01)
+        ? prev
+        : next,
+    )
+  })
+
   // --- Region check (tutor) ------------------------------------------------
 
   const runCheck = async () => {
@@ -1542,10 +1878,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
   const drawing = tool === 'pen' || tool === 'highlighter'
   const draftPoints = draft.current
   const gridSize = 28 * view.zoom
-  const hittable = tool === 'select' || tool === 'type'
+  const hittable = tool === 'select' || tool === 'text' || tool === 'math'
   const panCursor = tool === 'pan' || spaceHeld
   // The one selected picture gets a corner handle to resize it by.
-  const [onlySelected] = selection.size === 1 ? [...selection] : []
   const resizable =
     tool === 'select' && !panCursor
       ? images.find((image) => image.id === onlySelected && canMove(image))
@@ -1650,6 +1985,17 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
           }}
         />
       )}
+      {sizable && sizeHandle && (
+        <div
+          className="board-resize"
+          data-size-handle={sizable.id}
+          title="Drag to change the size"
+          style={{
+            left: (sizeHandle.x - view.x) * view.zoom,
+            top: (sizeHandle.y - view.y) * view.zoom,
+          }}
+        />
+      )}
 
       {peers.map((peer) => {
         const peerRegion = peer.state.region as Rect | null | undefined
@@ -1702,12 +2048,27 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
           }}
           data-board-ui
         >
-          <MathEditor
-            key={editor.key}
-            initialLatex={editor.latex}
-            onCommit={commitEditor}
-            onCancel={() => setEditor(null)}
-          />
+          {editor.kind === 'text' ? (
+            <TextEditor
+              ref={textEditor}
+              key={editor.key}
+              initialRuns={editor.runs}
+              initialStyles={labelStyles}
+              size={editor.size}
+              onCommit={commitText}
+              onCancel={cancelEditor}
+              onStyles={setEditorStyles}
+            />
+          ) : (
+            <MathEditor
+              ref={mathEditor}
+              key={editor.key}
+              initialLatex={editor.latex}
+              size={editor.size}
+              onCommit={commitMath}
+              onCancel={cancelEditor}
+            />
+          )}
         </div>
       )}
 
@@ -1742,22 +2103,27 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         <ToolButton tool="select" label="Select" hint="2" active={tool} onSelect={setTool}>
           <MousePointer2 className="size-[18px]" aria-hidden="true" />
         </ToolButton>
-        <ToolButton tool="type" label="Type math" hint="3" active={tool} onSelect={setTool}>
+        <ToolButton tool="text" label="Text" hint="3" active={tool} onSelect={setTool}>
           <Type className="size-[18px]" aria-hidden="true" />
         </ToolButton>
-        <ToolButton tool="pen" label="Pen" hint="4" active={tool} onSelect={setTool}>
+        <ToolButton tool="math" label="Function" hint="4" active={tool} onSelect={setTool}>
+          <span className="board-tool-fx" aria-hidden="true">
+            f(x)
+          </span>
+        </ToolButton>
+        <ToolButton tool="pen" label="Pen" hint="5" active={tool} onSelect={setTool}>
           <Pen className="size-[18px]" aria-hidden="true" />
         </ToolButton>
-        <ToolButton tool="highlighter" label="Highlighter" hint="5" active={tool} onSelect={setTool}>
+        <ToolButton tool="highlighter" label="Highlighter" hint="6" active={tool} onSelect={setTool}>
           <Highlighter className="size-[18px]" aria-hidden="true" />
         </ToolButton>
-        <ToolButton tool="eraser" label="Eraser" hint="6" active={tool} onSelect={setTool}>
+        <ToolButton tool="eraser" label="Eraser" hint="7" active={tool} onSelect={setTool}>
           <Eraser className="size-[18px]" aria-hidden="true" />
         </ToolButton>
         {isTutor && (
           <>
             <div className="board-toolbar-rule" />
-            <ToolButton tool="region" label="Check a region with Claude" hint="7" active={tool} onSelect={setTool}>
+            <ToolButton tool="region" label="Check a region with Claude" hint="8" active={tool} onSelect={setTool}>
               <ScanSearch className="size-[18px]" aria-hidden="true" />
             </ToolButton>
           </>
@@ -1834,9 +2200,55 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         </div>
       )}
 
-      {tool === 'type' && !editor && (
+      {formatTarget && canWrite && (
+        <TextFormatBar
+          size={shownSize}
+          onSize={changeSize}
+          onSizeDone={() => openEditorHandle()?.focus()}
+          styles={formatsLabel ? shownStyles : undefined}
+          onStyle={formatsLabel ? toggleStyle : undefined}
+        />
+      )}
+
+      <button
+        type="button"
+        className={cn('board-help', showGuide && 'is-active')}
+        data-board-ui
+        data-editor-keep
+        aria-label="Function shortcuts"
+        aria-expanded={showGuide}
+        title="Function shortcuts"
+        onPointerDown={keepFocus}
+        onMouseDown={keepFocus}
+        onClick={() => {
+          setShowGuide((open) => !open)
+          openEditorHandle()?.focus()
+        }}
+      >
+        <CircleHelp className="size-[18px]" aria-hidden="true" />
+      </button>
+      {showGuide && (
+        <MathGuide
+          onClose={() => {
+            setShowGuide(false)
+            openEditorHandle()?.focus()
+          }}
+        />
+      )}
+
+      {tool === 'text' && !editor && (
         <div className="board-hint" data-board-ui>
-          Click the board and type. <kbd>/</kbd> fraction, <kbd>^</kbd> exponent, <kbd>sqrt</kbd>, <kbd>pi</kbd>. Enter to place.
+          Click the board and type a label. Select words and press <kbd>B</kbd> <kbd>I</kbd> <kbd>U</kbd> <kbd>S</kbd> to style them. Enter to place.
+        </div>
+      )}
+      {tool === 'math' && !editor && (
+        <div className="board-hint" data-board-ui>
+          Click the board and type. <kbd>/</kbd> fraction, <kbd>^</kbd> exponent, <kbd>sqrt</kbd>, <kbd>pi</kbd>. Every shortcut is under <kbd>?</kbd> at the top right.
+        </div>
+      )}
+      {editor?.kind === 'text' && (
+        <div className="board-hint" data-board-ui>
+          Enter to place, Shift+Enter for a new line, Esc to cancel.
         </div>
       )}
       {tool === 'region' && !region && (
@@ -1851,7 +2263,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       )}
       {selection.size > 0 && tool === 'select' && (
         <div className="board-hint" data-board-ui>
-          {selection.size} selected. Drag to move, {resizable ? 'drag the corner to resize, ' : ''}Delete to remove.
+          {selection.size} selected. Drag to move, {resizable || sizable ? 'drag the corner to resize, ' : ''}Delete to remove.
         </div>
       )}
 
