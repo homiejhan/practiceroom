@@ -1038,7 +1038,7 @@ test('once a pen is used, a finger moves the board instead of drawing', async ({
   await studentContext.close()
 })
 
-test('resting at the end of a line straightens it', async ({ users, browser }) => {
+test('resting at the end of a line, or holding Shift, straightens it', async ({ users, browser }) => {
   test.setTimeout(90_000)
   const [tutor] = await users(1)
   const roomPath = await createRoom(tutor.page, 'Straight lines')
@@ -1089,6 +1089,43 @@ test('resting at the end of a line straightens it', async ({ users, browser }) =
   await page.mouse.up()
   await expect(inkPaths(student)).toHaveCount(3, { timeout: 10_000 })
   expect(await shapeOf(student, 2)).not.toMatch(STRAIGHT)
+
+  // Shift held as the pen goes down: a straight line from the start, however
+  // the pen wanders, and with no wait.
+  const ends = async (index: number) => {
+    const drawn = (await inkPaths(page).nth(index).boundingBox())!
+    return [drawn.x - box.x, drawn.y - box.y, drawn.x + drawn.width - box.x, drawn.y + drawn.height - box.y]
+  }
+  const near = (got: number[], want: number[]) => got.every((value, i) => Math.abs(value - want[i]) < 4)
+  await page.keyboard.down('Shift')
+  await page.mouse.move(...at(620, 400))
+  await page.mouse.down()
+  await page.mouse.move(...at(680, 450), { steps: 3 })
+  await expect.poll(() => inProgress.getAttribute('d'), { timeout: 400 }).toMatch(STRAIGHT)
+  await page.mouse.move(...at(740, 380), { steps: 3 })
+  await page.mouse.move(...at(800, 420), { steps: 3 })
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  await expect(inkPaths(student)).toHaveCount(4, { timeout: 10_000 })
+  expect(await shapeOf(student, 3)).toMatch(STRAIGHT)
+  expect(near(await ends(3), [620, 400, 800, 420])).toBe(true)
+
+  // Shift pressed partway through, with the pen resting on a curve that
+  // resting alone never straightens: it turns into a line at once.
+  await page.mouse.move(...at(620, 500))
+  await page.mouse.down()
+  await page.mouse.move(...at(680, 570), { steps: 5 })
+  await page.mouse.move(...at(740, 500), { steps: 5 })
+  await page.waitForTimeout(700)
+  expect(await inProgress.getAttribute('d')).not.toMatch(STRAIGHT)
+  await page.keyboard.down('Shift')
+  await expect.poll(() => inProgress.getAttribute('d'), { timeout: 400 }).toMatch(STRAIGHT)
+  await page.mouse.move(...at(800, 540), { steps: 3 })
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  await expect(inkPaths(student)).toHaveCount(5, { timeout: 10_000 })
+  expect(await shapeOf(student, 4)).toMatch(STRAIGHT)
+  expect(near(await ends(4), [620, 500, 800, 540])).toBe(true)
 
   // The highlighter straightens the same way.
   await page.keyboard.press('6')

@@ -197,9 +197,9 @@ type Gesture =
    */
   | { kind: 'pan'; startX: number; startY: number; view: View; slop: number }
   /**
-   * Pen or highlighter. Holding still at the end of a line turns the stroke
-   * `straight`: from then on it is a ruled line from where it began to
-   * wherever the pointer is.
+   * Pen or highlighter. Holding still at the end of a line, or holding Shift,
+   * turns the stroke `straight`: from then on it is a ruled line from where
+   * it began to wherever the pointer is.
    */
   | { kind: 'draw'; straight: boolean }
   | { kind: 'move'; startX: number; startY: number; ids: string[]; moved: boolean }
@@ -1172,10 +1172,23 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       const end = drawEnd.current
       const drawn = [...draft.current, end.x, end.y]
       if (!looksStraight(drawn, STRAIGHT_MIN_LENGTH / viewRef.current.zoom)) return
-      stroke.straight = true
-      draft.current = [drawn[0], drawn[1], end.x, end.y]
-      setDraftTick((tick) => tick + 1)
+      straighten()
     }, HOLD_MS)
+  }
+
+  /**
+   * Turn the stroke being drawn into a straight line from where it began to
+   * where the pointer is now. Holding Shift does this at once, whatever has
+   * been drawn so far; resting does it only for a stroke that looks like a line.
+   */
+  const straighten = () => {
+    const stroke = gesture.current
+    if (stroke?.kind !== 'draw' || stroke.straight) return
+    window.clearTimeout(holdTimer.current)
+    stroke.straight = true
+    const end = drawEnd.current
+    draft.current = [draft.current[0], draft.current[1], end.x, end.y]
+    setDraftTick((tick) => tick + 1)
   }
 
   /** A second finger has landed: whatever the first was doing becomes a pinch. */
@@ -1328,7 +1341,9 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       gesture.current = { kind: 'draw', straight: false }
       draft.current = [world.x, world.y]
       drawEnd.current = world
-      armHold(event.clientX, event.clientY)
+      // Shift held as the stroke begins: a straight line from the first moment.
+      if (event.shiftKey) straighten()
+      else armHold(event.clientX, event.clientY)
       setDraftTick((tick) => tick + 1)
       return
     }
@@ -1445,6 +1460,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
       }
       case 'draw': {
         drawEnd.current = world
+        // Shift pressed partway through: what has been drawn becomes a line.
+        if (event.shiftKey) straighten()
         if (active.straight) {
           // Already straightened: the far end follows the pointer.
           draft.current = [draft.current[0], draft.current[1], world.x, world.y]
@@ -1539,6 +1556,10 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         window.clearTimeout(holdTimer.current)
         if (active.straight) draft.current = [draft.current[0], draft.current[1], world.x, world.y]
         if (draft.current.length === 2) draft.current.push(world.x + 0.01, world.y)
+        // A Shift click that never moved: nudge the end so it draws as a dot.
+        if (active.straight && draft.current[0] === draft.current[2] && draft.current[1] === draft.current[3]) {
+          draft.current[2] += 0.01
+        }
         finishStroke(tool === 'highlighter')
         break
       case 'move': {
@@ -1703,6 +1724,11 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(
         return
       }
       if (mod || event.altKey) return
+      if (event.key === 'Shift') {
+        // Pressed while the pen is down and resting: straighten without waiting for a move.
+        straighten()
+        return
+      }
       if (event.key === ' ') {
         event.preventDefault()
         setSpaceHeld(true)

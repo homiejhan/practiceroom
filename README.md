@@ -21,7 +21,9 @@ explanation to the room chat.
   resting hand leaves no marks. Two fingers still zoom, and a switch lets fingers draw again.
 - **Straight lines**: draw a line and rest at the end of it, and it straightens, as in OneNote.
   Keep holding to move the far end. Only a stroke that already looks like a line is straightened,
-  so pausing mid-letter does nothing.
+  so pausing mid-letter does nothing. With a keyboard, holding Shift is a second way: Shift held
+  as the pen goes down draws a straight line from the start, and pressing Shift partway through
+  turns whatever has been drawn into a line from where it began.
 - **Pictures and PDFs**: the tutor or a student puts a screenshot, a photo of a homework problem
   or a PDF on the board by picking a file, pasting it, or dropping it in. A PDF arrives as its
   pages, stacked like a document. Everything sits under the ink, so both people can write on it,
